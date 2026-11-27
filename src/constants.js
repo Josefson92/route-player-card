@@ -31,6 +31,7 @@ export const DEFAULT_TILE_ATTRIBUTION =
 
 export const DEFAULT_CONFIG = {
   hours: 24,            // default time range when the card opens
+  start_at_end: false,  // after loading, put the playhead at the end (latest positions)
   max_accuracy: 150,    // m – points with worse gps_accuracy are dropped
   stop_minutes: 10,     // a stop lasts at least this long …
   stop_radius: 120,     // … within this radius, m

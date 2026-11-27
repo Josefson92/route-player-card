@@ -424,8 +424,13 @@ export class RoutePlayerCard extends HTMLElement {
     const slider = this._$('slider');
     slider.min = Math.floor(from / 1000);
     slider.max = Math.ceil(to / 1000);
-    const first = Math.min(...this._ents.filter((e) => e.pts.length).map((e) => e.pts[0].t));
-    this._t = isFinite(first) ? Math.max(first, from) : from;
+    if (this._config.start_at_end === true) {
+      // Show where everyone is now; Play then starts again from the beginning.
+      this._t = to;
+    } else {
+      const first = Math.min(...this._ents.filter((e) => e.pts.length).map((e) => e.pts[0].t));
+      this._t = isFinite(first) ? Math.max(first, from) : from;
+    }
     this._fitBounds();
     this._render();
     this._msg(this._ents.some((e) => e.pts.length) ? '' : t('msg_no_positions'));

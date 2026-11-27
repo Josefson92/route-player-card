@@ -85,6 +85,7 @@ with its toolbars, so the map keeps its size even in a narrow column.
 |---|---|---|
 | `entities` | *required* | List of `device_tracker` / `person` entities, or objects (see below) |
 | `hours` | `24` | Time range shown when the card opens, hours back from now |
+| `start_at_end` | `false` | After loading, put the playhead at the end of the range, so the map shows the current positions; Play then starts from the beginning |
 | `stop_minutes` | `10` | Minimum duration of a stop, minutes |
 | `stop_radius` | `120` | Radius of a stop, metres |
 | `max_accuracy` | `150` | Points with worse `gps_accuracy` (metres) are ignored |

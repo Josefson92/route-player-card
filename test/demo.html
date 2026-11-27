@@ -37,7 +37,7 @@
 
     await import('../dist/route-player-card.js');
     const card = document.createElement('route-player-card');
-    card.setConfig({ entities: DEMO_ENTITIES, hours: 24 });
+    card.setConfig({ entities: DEMO_ENTITIES, hours: 24, start_at_end: new URLSearchParams(location.search).has('end') });
     if (panel) card.isPanel = true;
     card.hass = createDemoHass({ lang: q.get('lang') || 'en', dark, units: q.get('units') });
     document.getElementById('main').append(card);

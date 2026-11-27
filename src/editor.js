@@ -8,6 +8,7 @@ import { createLocalizer } from './localize.js';
 const schema = (t) => [
   { name: 'entities', selector: { entity: { multiple: true, filter: { domain: ['device_tracker', 'person'] } } } },
   { name: 'hours', selector: { number: { min: 1, max: 744, mode: 'box', unit_of_measurement: 'h' } } },
+  { name: 'start_at_end', selector: { boolean: {} } },
   {
     name: '',
     type: 'expandable',
@@ -24,7 +25,7 @@ const schema = (t) => [
   },
 ];
 
-const FORM_FIELDS = ['hours', 'stop_minutes', 'stop_radius', 'max_accuracy', 'tile_url', 'tile_attribution', 'dark_tiles'];
+const FORM_FIELDS = ['hours', 'start_at_end', 'stop_minutes', 'stop_radius', 'max_accuracy', 'tile_url', 'tile_attribution', 'dark_tiles'];
 
 export class RoutePlayerCardEditor extends HTMLElement {
   setConfig(config) {
