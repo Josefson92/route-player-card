@@ -82,7 +82,9 @@ const cardCss = `
   .rp-icon .pin img { width: 100%; height: 100%; object-fit: cover; }
   .leaflet-tooltip.rp-tag { padding: 1px 6px; font-size: 11px; font-weight: 600; border-radius: 8px; }
   .leaflet-container { font: inherit; }
-  .leaflet-container:focus:not(:focus-visible) { outline: none; }
+  /* Leaflet focuses the map from script on click, which Chrome treats as :focus-visible,
+     so the outline (white lines above and below a full-screen map) would show on every click. */
+  .leaflet-container:focus { outline: none; }
   .rp-dark { filter: invert(1) hue-rotate(180deg) brightness(.95) contrast(.9); }
 
   /* player: play button, timeline, speed and options */
