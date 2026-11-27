@@ -150,6 +150,13 @@ Demo options: `?lang=cs`, `?dark=1`, `?panel=1`, `?units=mi`.
 | `src/editor.js` | Visual editor |
 | `src/styles.js`, `src/constants.js` | Styles, defaults and tuning values |
 
+## Support
+
+If the card is useful to you and you'd like to say thanks, you can buy me a coffee.
+It's entirely optional – the card is and will stay free.
+
+[![Support me on Ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/josefson92)
+
 ## License
 
 MIT – see [LICENSE](LICENSE). The bundled [Leaflet](https://leafletjs.com) is BSD-2-Clause, see
