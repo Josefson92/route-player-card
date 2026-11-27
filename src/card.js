@@ -6,8 +6,8 @@
 
 import * as L from 'leaflet/dist/leaflet-src.esm.js';
 import {
-  DEFAULT_COLORS, DEFAULT_CONFIG, DEFAULT_MAP_HEIGHT,DEFAULT_SPEED, DEFAULT_TILE_ATTRIBUTION, DEFAULT_TILE_URL,
-  EDITOR_TYPE, EDIT_MODE_SPACE, PANEL_HEIGHT,SPEEDS, SPEED_STORAGE_KEY,
+  DEFAULT_COLORS, DEFAULT_CONFIG, DEFAULT_MAP_HEIGHT, DEFAULT_SPEED, DEFAULT_TILE_ATTRIBUTION, DEFAULT_TILE_URL,
+  EDITOR_TYPE, EDIT_MODE_SPACE, PANEL_HEIGHT, SPEEDS, SPEED_STORAGE_KEY,
 } from './constants.js';
 import { buildTrack, fetchHistory, findArrivals } from './history.js';
 import { layoutMarkers } from './layout.js';
@@ -21,6 +21,15 @@ function normalizeConfig(config) {
   if (!cfg.tile_url) cfg.tile_url = DEFAULT_TILE_URL;
   if (!cfg.tile_attribution) cfg.tile_attribution = cfg.tile_url === DEFAULT_TILE_URL ? DEFAULT_TILE_ATTRIBUTION : '';
   return cfg;
+}
+
+/**
+ * Entity colour from the config, used in HTML attributes and Leaflet styles.
+ * Anything that is not a valid CSS colour falls back to the default, so a pasted
+ * config cannot break out of the style attribute.
+ */
+function safeColor(value, fallback) {
+  return typeof value === 'string' && window.CSS && CSS.supports('color', value) ? value : fallback;
 }
 
 const EMPTY_TRACK = { pts: [], segs: [], stops: [], moves: [], meters: 0 };
@@ -39,13 +48,18 @@ export class RoutePlayerCard extends HTMLElement {
     if (!config || !Array.isArray(config.entities) || !config.entities.length) {
       throw new Error(createLocalizer(this._hass || undefined).t('error_entities'));
     }
+    // Skip empty items (e.g. a half-written YAML list entry).
+    const items = config.entities
+      .map((item) => (typeof item === 'string' ? { entity: item } : item))
+      .filter((c) => c && typeof c.entity === 'string' && c.entity);
+    if (!items.length) throw new Error(createLocalizer(this._hass || undefined).t('error_entities'));
     this._config = normalizeConfig(config);
-    this._ents = config.entities.map((item, i) => {
-      const c = typeof item === 'string' ? { entity: item } : item;
+    this._ents = items.map((c, i) => {
+      const fallback = DEFAULT_COLORS[i % DEFAULT_COLORS.length];
       return {
         id: c.entity,
         name: c.name,
-        color: c.color || DEFAULT_COLORS[i % DEFAULT_COLORS.length],
+        color: safeColor(c.color, fallback),
         picture: c.picture,
         visible: true,
         ...EMPTY_TRACK,
@@ -257,7 +271,9 @@ export class RoutePlayerCard extends HTMLElement {
 
   _initMap() {
     const cfg = this._config;
-    const map = L.map(this._$('map'), { preferCanvas: true, zoomControl: true });
+    // trackResize off: the ResizeObserver below covers it, and Leaflet's window listener
+    // would keep a removed card in memory.
+    const map = L.map(this._$('map'), { preferCanvas: true, zoomControl: true, trackResize: false });
     // HA serves pages with Referrer-Policy: no-referrer, but the OSM tile servers block
     // requests without a Referer (403 "Access blocked"), so send at least the origin.
     this._tiles = L.tileLayer(cfg.tile_url, {
@@ -339,7 +355,7 @@ export class RoutePlayerCard extends HTMLElement {
       const stats = e.pts.length
         ? t('stats', { distance: this._i18n.distance(e.meters), stops: t('stops', { n: e.stops.length }) })
         : (this._loaded ? t('no_data') : '');
-      return `<button class="chip${e.visible ? '' : ' off'}" data-i="${i}" style="--c:${e.color}" title="${t('toggle')}">
+      return `<button class="chip${e.visible ? '' : ' off'}" data-i="${i}" style="--c:${escapeHtml(e.color)}" title="${t('toggle')}">
         <span class="av">${this._avatar(e)}</span>
         <span>
           <div class="t1">${escapeHtml(this._entName(e))}<span class="live" id="live${i}"></span></div>
@@ -359,7 +375,7 @@ export class RoutePlayerCard extends HTMLElement {
     const total = this._ents.length;
     this._$('entbtn').innerHTML = `
       <span class="stack">${this._ents.slice(0, 5).map((e) =>
-        `<span class="av${e.visible ? '' : ' off'}" style="--c:${e.color}">${this._avatar(e)}</span>`).join('')}</span>
+        `<span class="av${e.visible ? '' : ' off'}" style="--c:${escapeHtml(e.color)}">${this._avatar(e)}</span>`).join('')}</span>
       <span>${shown === total ? t('entities_all') : t('entities_some', { shown, total })}</span>
       <span class="arr">▼</span>`;
   }
@@ -382,16 +398,24 @@ export class RoutePlayerCard extends HTMLElement {
     if (from >= to) { this._msg(t('msg_bad_range')); return; }
     this._pause();
     this._msg(t('msg_loading'));
+    // A newer load (another range, or the card rebuilt meanwhile) wins over a slower older one.
+    const loadId = this._loadId = (this._loadId || 0) + 1;
+    const map = this._map;
+    const stale = () => loadId !== this._loadId || this._map !== map;
     let res;
     try {
       res = await fetchHistory(this._hass, from, to, this._ents.map((e) => e.id));
     } catch (err) {
-      this._msg(t('msg_load_error', { error: err.message || err.code || err }));
+      if (!stale()) this._msg(t('msg_load_error', { error: err.message || err.code || err }));
       return;
     }
-    this._range = [from, to];
-    this._ents.forEach((e) => Object.assign(e, buildTrack(res[e.id] || [], this._range, this._config)));
-    await findArrivals(this._hass, this._ents.map((e) => ({ id: e.id, track: e })), from, this._config);
+    if (stale()) return;
+    const range = [from, to];
+    const tracks = this._ents.map((e) => buildTrack(res[e.id] || [], range, this._config));
+    await findArrivals(this._hass, this._ents.map((e, i) => ({ id: e.id, track: tracks[i] })), from, this._config);
+    if (stale()) return;
+    this._range = range;
+    this._ents.forEach((e, i) => Object.assign(e, tracks[i]));
     this._loaded = true;
     this._drawLayers();
     this._renderChips();
@@ -427,7 +451,7 @@ export class RoutePlayerCard extends HTMLElement {
       });
       const icon = L.divIcon({
         className: 'rp-icon', iconSize: [30, 30], iconAnchor: [15, 15],
-        html: `<div class="pin" style="--c:${e.color}">${this._avatar(e)}</div>`,
+        html: `<div class="pin" style="--c:${escapeHtml(e.color)}">${this._avatar(e)}</div>`,
       });
       // Leader line from a spread-out marker to its real position (see layout.js).
       e.leader = L.polyline([], { color: e.color, weight: 2, opacity: 0.85, interactive: false }).addTo(e.layer);
@@ -483,7 +507,7 @@ export class RoutePlayerCard extends HTMLElement {
     const rowHeight = Math.max(2, Math.min(5, Math.floor(42 / Math.max(1, rows.length)) - 1));
     box.style.setProperty('--rh', `${rowHeight}px`);
     box.innerHTML = rows.map((e) => `<div class="row">${e.moves.map(([start, end]) =>
-      `<div class="bar" style="left:${pct(start - a)}%;width:${pct(Math.max(0, end - start))}%;background:${e.color}"></div>`,
+      `<div class="bar" style="left:${pct(start - a)}%;width:${pct(Math.max(0, end - start))}%;background:${escapeHtml(e.color)}"></div>`,
     ).join('')}</div>`).join('') + '<div class="cursor" id="cursor"></div>';
   }
 
