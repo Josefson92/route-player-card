@@ -1,0 +1,112 @@
+// Card styles. Leaflet's stylesheet is bundled as text (see build.mjs) and injected
+// into the card's shadow root, so the card needs no extra files or CDN.
+
+import leafletCss from 'leaflet/dist/leaflet.css';
+
+const cardCss = `
+  :host { display: block; }
+  .wrap {
+    height: 100%; display: flex; flex-direction: column;
+    background: var(--ha-card-background, var(--card-background-color, #fff));
+    border-radius: var(--ha-card-border-radius, 12px); overflow: hidden;
+    color: var(--primary-text-color);
+    font-family: var(--ha-font-family-body, var(--paper-font-body1_-_font-family, Roboto, sans-serif));
+  }
+  :host([panel]) .wrap { border-radius: 0; }
+
+  /* toolbar: entity picker and time range */
+  .toolbar {
+    display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center;
+    padding: 8px 12px; border-bottom: 1px solid var(--divider-color);
+  }
+  .ents { position: relative; }
+  .entbtn { display: flex; align-items: center; gap: 8px; padding: 3px 10px 3px 4px; border-radius: 20px; }
+  .entbtn .arr { font-size: 10px; color: var(--secondary-text-color); }
+  .stack { display: flex; }
+  .stack .av {
+    width: 26px; height: 26px; margin-left: -8px; border-radius: 50%; background: var(--c); color: #fff;
+    display: flex; align-items: center; justify-content: center; font-weight: 600; font-size: 12px;
+    overflow: hidden; flex: none; box-sizing: border-box; border: 2px solid var(--card-background-color, #fff);
+  }
+  .stack .av:first-child { margin-left: 0; }
+  .stack .av img { width: 100%; height: 100%; object-fit: cover; }
+  .stack .av.off { opacity: .35; }
+  .pop {
+    position: absolute; top: calc(100% + 6px); left: 0; z-index: 1100; display: none; flex-direction: column; gap: 6px;
+    min-width: 260px; max-width: calc(100vw - 32px); max-height: 60vh; overflow: auto; padding: 8px; border-radius: 12px;
+    background: var(--card-background-color, #fff); border: 1px solid var(--divider-color);
+    box-shadow: 0 4px 18px rgba(0, 0, 0, .28);
+  }
+  .pop.open { display: flex; }
+  .pop .acts { display: flex; gap: 6px; }
+  .pop .acts .b { flex: 1; }
+  .chips { display: flex; flex-direction: column; gap: 6px; }
+  .chip {
+    display: flex; align-items: center; gap: 8px; padding: 4px 10px 4px 4px; border-radius: 20px; cursor: pointer;
+    width: 100%; border: 2px solid var(--c); background: transparent; color: inherit; font: inherit; text-align: left;
+  }
+  .chip.off { opacity: .4; border-style: dashed; }
+  .chip .av {
+    width: 28px; height: 28px; border-radius: 50%; background: var(--c); color: #fff; display: flex;
+    align-items: center; justify-content: center; font-weight: 600; font-size: 13px; overflow: hidden; flex: none;
+  }
+  .chip .av img { width: 100%; height: 100%; object-fit: cover; }
+  .chip .t1 { font-size: 13px; font-weight: 500; white-space: nowrap; }
+  .chip .t1 .live { font-weight: 400; color: var(--secondary-text-color); margin-left: 6px; }
+  .chip .t2 { font-size: 11px; color: var(--secondary-text-color); white-space: nowrap; }
+  .range { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  input[type=datetime-local], select {
+    font: inherit; font-size: 13px; padding: 4px 6px; border-radius: 6px; border: 1px solid var(--divider-color);
+    background: var(--card-background-color); color: inherit; color-scheme: light dark;
+  }
+  button.b {
+    font: inherit; font-size: 13px; padding: 5px 10px; border-radius: 6px; border: 1px solid var(--divider-color);
+    background: transparent; color: inherit; cursor: pointer;
+  }
+  button.b:hover { background: var(--secondary-background-color); }
+  button.primary { background: var(--primary-color); color: var(--text-primary-color, #fff); border-color: var(--primary-color); }
+
+  /* map */
+  .mapbox { flex: 1; position: relative; min-height: 200px; }
+  :host(:not([rp-fill])) .mapbox { flex: none; height: var(--rp-map-height); }
+  #map { position: absolute !important; inset: 0; } /* Leaflet would set relative */
+  .msg {
+    position: absolute; top: 12px; left: 50%; transform: translateX(-50%); z-index: 1000; padding: 6px 14px;
+    border-radius: 16px; background: rgba(0, 0, 0, .72); color: #fff; font-size: 13px; pointer-events: none; display: none;
+  }
+  .rp-icon .pin {
+    width: 30px; height: 30px; border-radius: 50%; border: 3px solid var(--c); background: var(--c); overflow: hidden;
+    box-shadow: 0 1px 5px rgba(0, 0, 0, .45); display: flex; align-items: center; justify-content: center;
+    color: #fff; font: 600 13px sans-serif; box-sizing: content-box;
+  }
+  .rp-icon .pin img { width: 100%; height: 100%; object-fit: cover; }
+  .leaflet-tooltip.rp-tag { padding: 1px 6px; font-size: 11px; font-weight: 600; border-radius: 8px; }
+  .leaflet-container { font: inherit; }
+  .leaflet-container:focus:not(:focus-visible) { outline: none; }
+  .rp-dark { filter: invert(1) hue-rotate(180deg) brightness(.95) contrast(.9); }
+
+  /* player: play button, timeline, speed and options */
+  .player {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px;
+    padding: 8px 12px; border-top: 1px solid var(--divider-color);
+  }
+  #play {
+    width: 40px; height: 40px; border-radius: 50%; border: none; background: var(--primary-color);
+    color: var(--text-primary-color, #fff); font-size: 16px; cursor: pointer; flex: none;
+  }
+  .timeline { flex: 1 1 300px; min-width: 200px; display: flex; flex-direction: column; gap: 2px; }
+  .activity { position: relative; cursor: pointer; max-height: 64px; overflow-y: auto; overflow-x: hidden; }
+  .activity .row {
+    position: relative; height: var(--rh, 5px); margin: 1px 0;
+    background: var(--secondary-background-color, #eee); border-radius: 2px;
+  }
+  .activity .bar { position: absolute; top: 0; bottom: 0; border-radius: 2px; min-width: 2px; }
+  .activity .cursor {
+    position: absolute; top: -2px; bottom: -2px; width: 2px; background: var(--primary-text-color); pointer-events: none;
+  }
+  #slider { width: 100%; margin: 0; accent-color: var(--primary-color); }
+  .now { font-variant-numeric: tabular-nums; font-weight: 500; min-width: 120px; }
+  label { font-size: 13px; display: flex; align-items: center; gap: 4px; cursor: pointer; white-space: nowrap; }
+`;
+
+export const styles = leafletCss + cardCss;

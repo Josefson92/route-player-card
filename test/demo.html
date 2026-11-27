@@ -1,0 +1,59 @@
+<!doctype html>
+<!--
+  Local demo of the card with a fake `hass` object and invented routes.
+  No Home Assistant needed. Run `npm run build`, then `npm run demo` and open
+  http://localhost:8765/test/demo.html  (options: ?lang=cs  ?dark=1  ?panel=1  ?units=mi  ?at=17:10  ?width=860)
+-->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Route Player Card – demo</title>
+  <style>
+    :root {
+      --primary-color: #03a9f4; --text-primary-color: #fff; --primary-text-color: #212121;
+      --secondary-text-color: #727272; --card-background-color: #fff; --secondary-background-color: #e5e5e5;
+      --divider-color: rgba(0, 0, 0, .12); --header-height: 0px;
+    }
+    body { margin: 0; background: #fafafa; font-family: Roboto, sans-serif; }
+    body.dark {
+      --primary-text-color: #e1e1e1; --secondary-text-color: #9b9b9b; --card-background-color: #1c1c1c;
+      --secondary-background-color: #282828; --divider-color: rgba(225, 225, 225, .12); background: #111;
+    }
+    main { padding: 16px; }
+    body.panel main { padding: 0; }
+  </style>
+</head>
+<body>
+  <main id="main"></main>
+  <script type="module">
+    import { createDemoHass, DEMO_ENTITIES } from './demo-data.js';
+
+    const q = new URLSearchParams(location.search);
+    const dark = q.get('dark') === '1', panel = q.get('panel') === '1';
+    document.body.classList.toggle('dark', dark);
+    document.body.classList.toggle('panel', panel);
+    document.documentElement.lang = q.get('lang') || 'en';
+
+    await import('../dist/route-player-card.js');
+    const card = document.createElement('route-player-card');
+    card.setConfig({ entities: DEMO_ENTITIES, hours: 24 });
+    if (panel) card.isPanel = true;
+    card.hass = createDemoHass({ lang: q.get('lang') || 'en', dark, units: q.get('units') });
+    document.getElementById('main').append(card);
+    window.card = card;
+
+    // Screenshot helpers: ?width= limits the page width, ?at=HH:MM jumps to that time yesterday.
+    if (q.get('width')) document.getElementById('main').style.maxWidth = q.get('width') + 'px';
+    const at = q.get('at');
+    if (at) setTimeout(() => {
+      const [h, m] = at.split(':').map(Number);
+      const d = new Date(); d.setDate(d.getDate() - 1); d.setHours(h, m, 0, 0);
+      const range = card.shadowRoot.querySelector('input[type=range]');
+      range.value = Math.round(d.getTime() / 1000);
+      range.dispatchEvent(new Event('input', { bubbles: true }));
+      card._map.fitBounds([[50.080, 14.328], [50.106, 14.396]]);
+    }, 800);
+  </script>
+</body>
+</html>
