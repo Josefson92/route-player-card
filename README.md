@@ -2,7 +2,8 @@
 
 [![HACS Custom](https://img.shields.io/badge/HACS-Custom-41BDF5.svg)](https://hacs.xyz)
 [![Release](https://img.shields.io/github/v/release/Josefson92/route-player-card)](https://github.com/Josefson92/route-player-card/releases)
-[![Ko-fi](https://img.shields.io/badge/Ko--fi-Support%20me-FF5E5B?logo=ko-fi&logoColor=white)](https://ko-fi.com/josefson92)
+
+[![Support me on Ko-fi](https://img.shields.io/badge/Support%20me%20on%20Ko--fi-FF5E5B?style=for-the-badge&logo=ko-fi&logoColor=white)](https://ko-fi.com/josefson92)
 
 A Home Assistant Lovelace card that replays the location history of people and devices
 on an OpenStreetMap map. Pick a time range, see on a timeline who was moving when, and play
