@@ -107,11 +107,11 @@ export class RoutePlayerCard extends HTMLElement {
   set preview(v) { this._preview = !!v; this._applyHeight(); }
   set isPanel(v) {
     this._isPanel = !!v;
-    this.toggleAttribute('panel', this._isPanel);
     this._applyHeight();
   }
 
   connectedCallback() {
+    this._inPanelView = insidePanelView(this);
     if (this._map) setTimeout(() => this._map && this._map.invalidateSize(), 50);
     if (this._onOutsideClick) document.addEventListener('click', this._onOutsideClick);
     this._applyHeight();
@@ -132,7 +132,11 @@ export class RoutePlayerCard extends HTMLElement {
   _applyHeight() {
     if (!this._config) return;
     // Must be a real boolean: toggleAttribute(name, undefined) flips the attribute.
-    const fill = !!this._isPanel && !this._preview;
+    // isPanel alone is not enough: when the card's script loads late (first load after
+    // an update), HA may swap in the card without setting it, so check the view too.
+    const panel = !!(this._isPanel || this._inPanelView);
+    const fill = panel && !this._preview;
+    this.toggleAttribute('panel', panel);
     let cardHeight = '';
     if (fill) {
       // The edit toolbar would push the Edit button below the screen.
@@ -828,4 +832,12 @@ export class RoutePlayerCard extends HTMLElement {
       this._inRender = false;
     }
   }
+}
+
+/** True when the element sits in a panel view (walks up through shadow roots). */
+function insidePanelView(el) {
+  for (let n = el; n; n = n.parentNode || n.host) {
+    if (n.localName === 'hui-panel-view') return true;
+  }
+  return false;
 }

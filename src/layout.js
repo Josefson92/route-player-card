@@ -63,6 +63,22 @@ const centroid = (L, points, idxs) => idxs.reduce((acc, i) => acc.add(points[i])
 
 const overlaps = (a, b) => a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1];
 
+/**
+ * Spreads the members of a clicked group on a circle around its centre, clockwise in
+ * bubble order. The radius keeps neighbouring markers PIN.box + SPREAD_GAP apart; the
+ * start angle keeps the shape symmetric (two side by side, three as a triangle, …).
+ */
+function spreadOnCircle(cluster, centre, pos) {
+  const n = cluster.length;
+  const step = (2 * Math.PI) / n;
+  const radius = (PIN.box + SPREAD_GAP) / (2 * Math.sin(step / 2));
+  const start = -Math.PI / 2 - step / 2;
+  cluster.forEach((i, k) => {
+    const angle = start + k * step;
+    pos[i] = centre.add([radius * Math.cos(angle), radius * Math.sin(angle)]);
+  });
+}
+
 /** Line from the real position to the spread marker (from = null removes it). */
 function setLeader(L, e, from, to) {
   if (!from) {
@@ -107,12 +123,7 @@ export function layoutMarkers(L, map, items, groups) {
     const key = idxs.join(',');
     const spread = cluster.length > 1 && groups.spread(key, idxs);
     const centre = centroid(L, real, cluster);
-    if (spread) {
-      // Side by side around the centre, in the same order as in the bubble.
-      cluster.forEach((i, k) => {
-        pos[i] = centre.add([(k - (cluster.length - 1) / 2) * (PIN.box + SPREAD_GAP), 0]);
-      });
-    }
+    if (spread) spreadOnCircle(cluster, centre, pos);
     if (cluster.length === 1 || spread) {
       singles.push(...cluster);
       continue;
