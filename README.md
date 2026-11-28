@@ -8,6 +8,8 @@
 A Home Assistant Lovelace card that replays the location history of people and devices
 on an OpenStreetMap map. Pick a time range, see on a timeline who was moving when, and play
 the trips back at the speed you like – several people at once.
+Think of it as a GPS track player or a Google-Timeline-like playback for your phones,
+vehicles and other trackers, built on the history Home Assistant already records.
 
 ![Route Player Card – light theme](https://raw.githubusercontent.com/Josefson92/route-player-card/main/images/light.png)
 
