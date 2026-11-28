@@ -23,3 +23,50 @@ const HTML_ESCAPES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'
 export function escapeHtml(value) {
   return String(value).replace(/[&<>"']/g, (c) => HTML_ESCAPES[c]);
 }
+
+const TEXT_NODE = 3, ELEMENT_NODE = 1;
+/** Elements whose text is code or hidden content, not something to show as attribution. */
+const DROPPED_ELEMENTS = new Set(['SCRIPT', 'STYLE', 'TEMPLATE', 'NOSCRIPT', 'IFRAME', 'OBJECT', 'SVG', 'MATH', 'TITLE']);
+
+/** The href if it is an absolute http(s) URL, otherwise null. */
+function safeHref(value) {
+  try {
+    const url = new URL(String(value ?? '').trim());
+    return url.protocol === 'http:' || url.protocol === 'https:' ? url.href : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Rebuilds parsed DOM nodes as HTML that contains only text and <a href="http(s)://…">
+ * links. Other elements keep just their text (links inside them included).
+ */
+export function attributionFromNodes(nodes) {
+  let html = '';
+  for (const node of nodes) {
+    if (node.nodeType === TEXT_NODE) {
+      html += escapeHtml(node.textContent);
+    } else if (node.nodeType === ELEMENT_NODE) {
+      const name = String(node.nodeName).toUpperCase();
+      if (DROPPED_ELEMENTS.has(name)) continue;
+      const href = name === 'A' ? safeHref(node.getAttribute('href')) : null;
+      // A link's content becomes plain text, so no markup can hide inside it.
+      if (href) html += `<a href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer">${escapeHtml(node.textContent)}</a>`;
+      else if (name === 'A') html += escapeHtml(node.textContent);
+      else html += attributionFromNodes(node.childNodes);
+    }
+  }
+  return html;
+}
+
+/**
+ * Tile attribution from the config, made safe for Leaflet, which writes it with innerHTML.
+ * A pasted dashboard config could otherwise run script (e.g. <img onerror=…>).
+ * DOMParser builds an inert document: nothing in it loads or runs.
+ */
+export function sanitizeAttribution(value) {
+  if (!value) return '';
+  const doc = new DOMParser().parseFromString(String(value), 'text/html');
+  return attributionFromNodes(doc.body.childNodes);
+}

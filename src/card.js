@@ -15,7 +15,7 @@ import { buildTrack, fetchHistory, findArrivals } from './history.js';
 import { groupSize, layoutMarkers } from './layout.js';
 import { createLocalizer, formatDuration } from './localize.js';
 import { styles } from './styles.js';
-import { distance, escapeHtml, toInputValue } from './utils.js';
+import { distance, escapeHtml, sanitizeAttribution, toInputValue } from './utils.js';
 
 /** Card options with defaults applied; empty tile options fall back to OpenStreetMap. */
 function normalizeConfig(config) {
@@ -288,7 +288,7 @@ export class RoutePlayerCard extends HTMLElement {
     // requests without a Referer (403 "Access blocked"), so send at least the origin.
     this._tiles = L.tileLayer(cfg.tile_url, {
       maxZoom: cfg.tile_max_zoom,
-      attribution: cfg.tile_attribution,
+      attribution: sanitizeAttribution(cfg.tile_attribution),
       referrerPolicy: 'strict-origin-when-cross-origin',
     }).addTo(map);
     this._applyDarkTiles();

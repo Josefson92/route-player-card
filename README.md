@@ -43,13 +43,16 @@ the trips back at the speed you like – several people at once.
 
 ## Installation
 
-### Marketplace or HACS (custom repository)
+### Marketplace or HACS (recommended)
 
-1. **Settings → Marketplace → Add from link** (or in HACS: **⋮ → Custom repositories**,
-   type **Dashboard**) and enter `https://github.com/Josefson92/route-player-card`.
-2. Install **Route Player Card** and reload the browser.
+1. Open **Settings → Marketplace** (or **HACS**) and search for **Route Player Card**.
+2. Install it and reload the browser.
 
 The resource is registered automatically.
+
+If the search does not find it yet, add it as a custom repository first:
+**Settings → Marketplace → Add from link** (or in HACS: **⋮ → Custom repositories**, type **Dashboard**)
+with `https://github.com/Josefson92/route-player-card`.
 
 ### Manual
 
@@ -93,7 +96,7 @@ with its toolbars, so the map keeps its size even in a narrow column.
 | `max_accuracy` | `150` | Points with worse `gps_accuracy` (metres) are ignored |
 | `height` | `360px` | Map height, any CSS height, e.g. `500px` or `60vh`. Ignored in a panel view, where the card fills the screen |
 | `tile_url` | OpenStreetMap | Tile URL template with `{z}`, `{x}`, `{y}` (and optionally `{s}`) |
-| `tile_attribution` | © OpenStreetMap contributors | Attribution shown on the map (HTML); **required by most tile providers** |
+| `tile_attribution` | © OpenStreetMap contributors | Attribution shown on the map: text and `http(s)` links (`<a href>`), other HTML is removed; **required by most tile providers** |
 | `tile_max_zoom` | `19` | Maximum zoom of the tile server |
 | `dark_tiles` | `true` | Invert the map colors when Home Assistant uses a dark theme |
 
