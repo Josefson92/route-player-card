@@ -54,7 +54,32 @@ export const MOVE_MERGE_MS = 120e3;
 /** How far before the range start to look for the arrival at the first stop, s. */
 export const ARRIVAL_LOOKBACK = 3 * 86400;
 
-/** Markers closer than this are spread around a circle, px. */
-export const CLUSTER_PX = 30;
-/** Tooltip offsets for each direction, px. */
-export const TOOLTIP_OFFSETS = { bottom: [0, 14], top: [0, -14], right: [14, 0], left: [-14, 0] };
+/** Markers closer than this are merged into one group bubble, px. */
+export const CLUSTER_PX = 36;
+/**
+ * Entities travelling together (a phone lagging behind the car) stay in one group up to
+ * maxPx apart: each must be within `meters` of where the other was or will be within
+ * ±lagS seconds (checked every stepS seconds).
+ */
+export const TOGETHER = { lagS: 120, stepS: 5, meters: 100, maxPx: 200 };
+/** Gap between the markers of a spread group, px. */
+export const SPREAD_GAP = 12;
+/** Group bubble geometry, px (must match .rp-group in styles.js). */
+export const GROUP = { avatar: 32, gap: 6, padding: 6, arrow: 7 };
+/**
+ * Single marker geometry as on the HA map, px (must match .rp-pin in styles.js):
+ * a rounded box with the avatar, an arrow below it and a dot at the exact position.
+ */
+export const PIN = { box: 36, arrow: 6, dot: 8 };
+/** Distance from the position (dot centre) to the bottom and top edge of the box, px. */
+export const PIN_BOX_BOTTOM = PIN.dot / 2 + PIN.arrow;
+export const PIN_BOX_TOP = PIN_BOX_BOTTOM + PIN.box;
+/** Tooltip offsets for each direction relative to the dot, px: below the dot, above or beside the box. */
+export const TOOLTIP_OFFSETS = {
+  bottom: [0, PIN.dot / 2],
+  top: [0, -PIN_BOX_TOP],
+  right: [PIN.box / 2, -(PIN_BOX_BOTTOM + PIN.box / 2)],
+  left: [-PIN.box / 2, -(PIN_BOX_BOTTOM + PIN.box / 2)],
+};
+/** Zoom the map goes to when an entity is selected (unless already closer). */
+export const SELECT_ZOOM = 16;

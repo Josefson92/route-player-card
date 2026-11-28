@@ -2,18 +2,20 @@
 //
 // Data flow: _load() fetches history → buildTrack() per entity → _drawLayers() creates
 // Leaflet layers → _render() moves markers to the time `_t` (on slider input, timeline
-// click or every animation frame while playing) → layoutMarkers() keeps labels readable.
+// click or every animation frame while playing) → layoutMarkers() groups markers at the
+// same place and keeps labels readable.
 
 import * as L from 'leaflet/dist/leaflet-src.esm.js';
 import {
   DEFAULT_COLORS, DEFAULT_CONFIG, DEFAULT_MAP_HEIGHT, DEFAULT_SPEED, DEFAULT_TILE_ATTRIBUTION, DEFAULT_TILE_URL,
-  EDITOR_TYPE, EDIT_MODE_SPACE, PANEL_HEIGHT, SPEEDS, SPEED_STORAGE_KEY,
+  EDITOR_TYPE, EDIT_MODE_SPACE, PANEL_HEIGHT, PIN, PIN_BOX_TOP, SELECT_ZOOM, SPEEDS, SPEED_STORAGE_KEY,
+  TOGETHER, TOOLTIP_OFFSETS,
 } from './constants.js';
 import { buildTrack, fetchHistory, findArrivals } from './history.js';
-import { layoutMarkers } from './layout.js';
+import { groupSize, layoutMarkers } from './layout.js';
 import { createLocalizer, formatDuration } from './localize.js';
 import { styles } from './styles.js';
-import { escapeHtml, toInputValue } from './utils.js';
+import { distance, escapeHtml, toInputValue } from './utils.js';
 
 /** Card options with defaults applied; empty tile options fall back to OpenStreetMap. */
 function normalizeConfig(config) {
@@ -170,6 +172,8 @@ export class RoutePlayerCard extends HTMLElement {
 
   _build() {
     const { t } = this._i18n;
+    this._selected = null;  // index of the selected entity
+    this._accuracy = null;  // GPS accuracy circle of the selected entity (on the map built below)
     let saved = NaN;
     try { saved = Number(localStorage.getItem(SPEED_STORAGE_KEY)); } catch (err) { /* storage unavailable */ }
     const speed0 = SPEEDS.includes(saved) ? saved : DEFAULT_SPEED;
@@ -210,6 +214,7 @@ export class RoutePlayerCard extends HTMLElement {
             `<option value="${v}"${v === speed0 ? ' selected' : ''}>${this._i18n.playbackSpeed(v)}</option>`).join('')}</select>
           <label title="${t('skip_stops_title')}"><input type="checkbox" id="skip" checked>${t('skip_stops')}</label>
           <label title="${t('follow_title')}"><input type="checkbox" id="follow">${t('follow')}</label>
+          <label title="${t('routes_title')}"><input type="checkbox" id="routes" checked>${t('routes')}</label>
         </div>
       </div>`;
     this._$ = (id) => root.getElementById(id);
@@ -249,6 +254,7 @@ export class RoutePlayerCard extends HTMLElement {
     this._$('follow').addEventListener('change', (ev) => {
       if (ev.target.checked && this._map) { this._followZoom = this._map.getZoom(); this._render(); }
     });
+    this._$('routes').addEventListener('change', () => this._applyRoutes());
     this._$('slider').addEventListener('input', (ev) => { this._t = Number(ev.target.value) * 1000; this._render(); });
     this._$('activity').addEventListener('click', (ev) => {
       if (!this._range) return;
@@ -285,9 +291,30 @@ export class RoutePlayerCard extends HTMLElement {
     const home = this._hass.config;
     map.setView([home.latitude, home.longitude], 13);
     this._drawZones(map);
+    this._groups = {
+      layer: L.layerGroup().addTo(map),
+      markers: new Map(),
+      create: (ents) => this._groupMarker(ents),
+      update: (marker, ents) => this._updateGroupLabel(marker, ents),
+      together: (a, b) => this._together(a.e, b.e),
+      // Spread when clicked or when it holds the selected entity.
+      spread: (key, idxs) => {
+        this._seenGroups.add(key);
+        return this._spread.has(key) || idxs.includes(this._selected);
+      },
+    };
+    this._spread = new Set();  // keys of groups spread by a click
+    this._seenGroups = new Set();
 
     // Zoom chosen by the user; following keeps it and zooms out only when needed.
     map.on('zoomend', () => { if (!this._programmaticMove) this._followZoom = map.getZoom(); });
+    // A click on the empty map (or a zone) clears the selection; markers do not pass clicks on.
+    // It also collapses spread groups.
+    map.on('click', () => {
+      this._spread.clear();
+      if (this._selected != null) this._select(null);
+      else this._render();
+    });
     // Panning or zooming changes pixel distances → lay the markers out again.
     map.on('moveend', () => { if (!this._inRender && !this._playing) this._render(); });
 
@@ -297,13 +324,33 @@ export class RoutePlayerCard extends HTMLElement {
   }
 
   _drawZones(map) {
-    Object.values(this._hass.states)
+    this._zones = Object.values(this._hass.states)
       .filter((s) => s.entity_id.startsWith('zone.') && s.attributes.latitude != null)
-      .forEach((z) => {
-        L.circle([z.attributes.latitude, z.attributes.longitude], {
-          radius: z.attributes.radius || 100, color: '#888', weight: 1, opacity: 0.5, fillOpacity: 0.06,
-        }).bindTooltip(escapeHtml(z.attributes.friendly_name || z.entity_id)).addTo(map);
+      .map((z) => ({
+        name: z.attributes.friendly_name || z.entity_id,
+        lat: z.attributes.latitude,
+        lon: z.attributes.longitude,
+        radius: z.attributes.radius || 100,
+        passive: !!z.attributes.passive,
+      }));
+    this._zones.forEach((z) => {
+      const circle = L.circle([z.lat, z.lon], { radius: z.radius, color: '#888', weight: 1, opacity: 0.5, fillOpacity: 0.06 })
+        .bindTooltip(escapeHtml(z.name)).addTo(map);
+      // Someone visible is in the zone → its name is already in their label, skip the duplicate.
+      circle.on('tooltipopen', () => {
+        if ((this._ents || []).some((e) => e.visible && e.marker && e.zone === z.name)) circle.closeTooltip();
       });
+    });
+  }
+
+  /** Name of the zone the position is in (the smallest one, as HA does), or null. */
+  _zoneAt(pos) {
+    let best = null;
+    for (const z of this._zones) {
+      if (z.passive || distance(pos, z) > z.radius) continue;
+      if (!best || z.radius < best.radius) best = z;
+    }
+    return best ? best.name : null;
   }
 
   _quickRange(q) {
@@ -355,16 +402,24 @@ export class RoutePlayerCard extends HTMLElement {
       const stats = e.pts.length
         ? t('stats', { distance: this._i18n.distance(e.meters), stops: t('stops', { n: e.stops.length }) })
         : (this._loaded ? t('no_data') : '');
-      return `<button class="chip${e.visible ? '' : ' off'}" data-i="${i}" style="--c:${escapeHtml(e.color)}" title="${t('toggle')}">
-        <span class="av">${this._avatar(e)}</span>
+      const sel = i === this._selected ? ' sel' : '';
+      return `<button class="chip${e.visible ? '' : ' off'}${sel}" data-i="${i}" style="--c:${escapeHtml(e.color)}" title="${t('toggle')}">
+        <span class="av" title="${t('select')}">${this._avatar(e)}</span>
         <span>
           <div class="t1">${escapeHtml(this._entName(e))}<span class="live" id="live${i}"></span></div>
           <div class="t2">${stats}</div>
         </span>
       </button>`;
     }).join('');
-    box.querySelectorAll('.chip').forEach((chip) => chip.addEventListener('click', () => {
-      const e = this._ents[Number(chip.dataset.i)];
+    box.querySelectorAll('.chip').forEach((chip) => chip.addEventListener('click', (ev) => {
+      const i = Number(chip.dataset.i), e = this._ents[i];
+      if (ev.target.closest('.av')) {
+        // The avatar selects the entity (showing it if hidden); the rest of the row toggles it.
+        this._$('pop').classList.remove('open');
+        if (i !== this._selected && !e.visible) { e.visible = true; this._visibilityChanged(); }
+        this._toggleSelect(i);
+        return;
+      }
       e.visible = !e.visible;
       this._visibilityChanged();
     }));
@@ -439,34 +494,128 @@ export class RoutePlayerCard extends HTMLElement {
   /* ---------- map layers ---------- */
 
   _drawLayers() {
-    this._ents.forEach((e) => {
+    this._select(null); // the markers are rebuilt
+    this._ents.forEach((e, i) => {
       if (e.layer) e.layer.remove();
       e.layer = L.layerGroup();
       e.marker = null;
+      e.track = null;
+      e.leader = null;
       if (!e.pts.length) return;
       const latLngs = e.pts.map((p) => [p.lat, p.lon]);
-      L.polyline(latLngs, { color: e.color, weight: 3, opacity: 0.25 }).addTo(e.layer); // whole route
-      e.done = L.polyline([], { color: e.color, weight: 4, opacity: 0.9 }).addTo(e.layer); // travelled part
+      // Route lines and stops live in their own group, so the routes switch can hide them.
+      e.track = L.layerGroup();
+      L.polyline(latLngs, { color: e.color, weight: 3, opacity: 0.25 }).addTo(e.track); // whole route
+      e.done = L.polyline([], { color: e.color, weight: 4, opacity: 0.9 }).addTo(e.track); // travelled part
       e.doneIdx = -1;
       e.stops.forEach((s) => {
-        L.circleMarker([s.lat, s.lon], { radius: 6, color: e.color, weight: 3, fillColor: '#fff', fillOpacity: 1 })
+        // bubblingMouseEvents off: a click on a stop must not reach the map and clear the selection.
+        L.circleMarker([s.lat, s.lon], {
+          radius: 6, color: e.color, weight: 3, fillColor: '#fff', fillOpacity: 1, bubblingMouseEvents: false,
+        })
           .bindTooltip(this._stopTooltip(e, s))
           .on('click', () => { this._t = s.t0; this._render(); })
-          .addTo(e.layer);
+          .addTo(e.track);
       });
+      // Anchored at the centre of the dot, which marks the exact position.
       const icon = L.divIcon({
-        className: 'rp-icon', iconSize: [30, 30], iconAnchor: [15, 15],
-        html: `<div class="pin" style="--c:${escapeHtml(e.color)}">${this._avatar(e)}</div>`,
+        className: 'rp-icon', iconSize: [PIN.box, PIN_BOX_TOP + PIN.dot / 2], iconAnchor: [PIN.box / 2, PIN_BOX_TOP],
+        html: `<div class="rp-pin" style="--c:${escapeHtml(e.color)}">` +
+          `<div class="head"><div class="box">${this._avatar(e)}</div><div class="arrow"></div></div>` +
+          '<div class="dot"></div></div>',
       });
-      // Leader line from a spread-out marker to its real position (see layout.js).
-      e.leader = L.polyline([], { color: e.color, weight: 2, opacity: 0.85, interactive: false }).addTo(e.layer);
       e.marker = L.marker(latLngs[0], { icon, zIndexOffset: 1000 })
-        .bindTooltip('', { permanent: true, direction: 'bottom', offset: [0, 14], className: 'rp-tag' })
+        .bindTooltip('', { permanent: true, direction: 'bottom', offset: TOOLTIP_OFFSETS.bottom, className: 'rp-tag' })
+        .on('click', () => this._toggleSelect(i))
         .addTo(e.layer);
       e.tag = null;
+      e.zone = null;
       e.dir = 'bottom';
+      e.grouped = false;
     });
+    this._groups.markers.forEach((m) => m.remove());
+    this._groups.markers.clear();
+    this._applyRoutes();
     this._applyVisibility();
+  }
+
+  /** Group bubble for entities at the same place: avatars side by side, arrow at the place. */
+  _groupMarker(ents) {
+    const [width, height] = groupSize(ents.length);
+    const avatars = ents.map((e) => `<span class="av" data-i="${this._ents.indexOf(e)}" style="--c:${escapeHtml(e.color)}" ` +
+      `title="${escapeHtml(this._entName(e))}">${this._avatar(e)}</span>`).join('');
+    const icon = L.divIcon({
+      className: 'rp-icon', iconSize: [width, height], iconAnchor: [width / 2, height],
+      html: `<div class="rp-group">${avatars}</div>`,
+    });
+    const marker = L.marker([0, 0], { icon, zIndexOffset: 1100 })
+      .bindTooltip('', { permanent: true, direction: 'bottom', offset: [0, 4], className: 'rp-tag' })
+      .on('click', (ev) => {
+        // A click spreads the group into single markers; a click on an avatar also selects it.
+        this._spread.add(ents.map((e) => this._ents.indexOf(e)).join(','));
+        const av = ev.originalEvent.target.closest('.av');
+        if (av) this._select(Number(av.dataset.i));
+        else this._render();
+      });
+    marker.zone = undefined; // differs from any zone or null, so the first update sets the label
+    return marker.addTo(this._groups.layer);
+  }
+
+  /** Below the group: the zone name when all members are in the same zone. */
+  _updateGroupLabel(marker, ents) {
+    const zone = ents.every((e) => e.zone === ents[0].zone) ? ents[0].zone : null;
+    if (zone === marker.zone) return;
+    marker.zone = zone;
+    if (zone) {
+      marker.setTooltipContent(`<small>${escapeHtml(zone)}</small>`);
+      marker.openTooltip();
+    } else {
+      marker.closeTooltip();
+    }
+  }
+
+  /* ---------- selection ---------- */
+
+  /**
+   * Whether two entities travel together (e.g. a phone lagging behind the car): each one is
+   * near where the other was or will be within ±TOGETHER.lagS. Checking both ways leaves out
+   * someone just passing a parked one.
+   */
+  _together(a, b) {
+    const t = this._t, { lagS, stepS, meters } = TOGETHER;
+    const follows = (x, y) => {
+      const p = this._positionAt(x, t);
+      for (let dt = -lagS; dt <= lagS; dt += stepS) {
+        if (distance(p, this._positionAt(y, t + dt * 1000)) < meters) return true;
+      }
+      return false;
+    };
+    return follows(a, b) && follows(b, a);
+  }
+
+  _toggleSelect(idx) {
+    this._select(idx === this._selected ? null : idx);
+  }
+
+  /** Selects an entity (null = none): the map moves to it, its marker grows and its GPS accuracy is shown. */
+  _select(idx) {
+    idx = idx ?? null;
+    if (idx === this._selected) return;
+    const prev = this._ents[this._selected];
+    if (prev && prev.marker) prev.marker.setZIndexOffset(1000);
+    this._selected = idx;
+    if (this._accuracy) { this._accuracy.remove(); this._accuracy = null; }
+    const e = this._ents[idx];
+    if (e && e.marker) {
+      e.marker.setZIndexOffset(2000);
+      this._accuracy = L.circle([0, 0], {
+        radius: 0, color: e.color, weight: 2, opacity: 0.9, fillOpacity: 0.2, interactive: false,
+      }).addTo(this._map);
+      const pos = this._positionAt(e, this._t);
+      if (pos) this._map.setView([pos.lat, pos.lon], Math.max(this._map.getZoom(), SELECT_ZOOM));
+    }
+    this._renderChips();
+    this._render();
   }
 
   _stopTooltip(e, s) {
@@ -480,6 +629,8 @@ export class RoutePlayerCard extends HTMLElement {
   }
 
   _applyVisibility() {
+    const selected = this._ents[this._selected];
+    if (selected && !selected.visible) this._select(null);
     this._ents.forEach((e) => {
       if (!e.layer) return;
       if (e.visible && !this._map.hasLayer(e.layer)) e.layer.addTo(this._map);
@@ -494,6 +645,16 @@ export class RoutePlayerCard extends HTMLElement {
       else merged.push([start, end]);
     });
     this._moves = merged;
+  }
+
+  /** Shows or hides the route lines and stops; the markers stay. */
+  _applyRoutes() {
+    const show = this._$('routes').checked;
+    this._ents.forEach((e) => {
+      if (!e.track) return;
+      if (show) e.layer.addLayer(e.track);
+      else e.layer.removeLayer(e.track);
+    });
   }
 
   _fitBounds() {
@@ -557,16 +718,16 @@ export class RoutePlayerCard extends HTMLElement {
     if (this._$) this._$('play').textContent = '▶';
   }
 
-  /** Interpolated position of an entity at time t: { lat, lon, i (segment index), speed m/s }. */
+  /** Interpolated position of an entity at time t: { lat, lon, i (segment index), speed m/s, acc m }. */
   _positionAt(e, t) {
     const p = e.pts, n = p.length;
     if (!n) return null;
-    if (t <= p[0].t) return { lat: p[0].lat, lon: p[0].lon, i: 0, speed: 0 };
-    if (t >= p[n - 1].t) return { lat: p[n - 1].lat, lon: p[n - 1].lon, i: n - 1, speed: 0 };
+    if (t <= p[0].t) return { lat: p[0].lat, lon: p[0].lon, i: 0, speed: 0, acc: p[0].acc };
+    if (t >= p[n - 1].t) return { lat: p[n - 1].lat, lon: p[n - 1].lon, i: n - 1, speed: 0, acc: p[n - 1].acc };
     let lo = 0, hi = n - 1;
     while (hi - lo > 1) { const m = (lo + hi) >> 1; if (p[m].t <= t) lo = m; else hi = m; }
     const a = p[lo], b = p[lo + 1], seg = e.segs[lo];
-    if (t < seg.dep) return { lat: a.lat, lon: a.lon, i: lo, speed: 0 }; // still waiting to depart
+    if (t < seg.dep) return { lat: a.lat, lon: a.lon, i: lo, speed: 0, acc: a.acc }; // still waiting to depart
     const f = (t - seg.dep) / (b.t - seg.dep);
     const dt = (b.t - seg.dep) / 1000;
     return {
@@ -574,6 +735,7 @@ export class RoutePlayerCard extends HTMLElement {
       lon: a.lon + (b.lon - a.lon) * f,
       i: lo,
       speed: seg.move && dt > 0 ? seg.dist / dt : 0,
+      acc: a.acc, // accuracy of the last real point
     };
   }
 
@@ -613,16 +775,42 @@ export class RoutePlayerCard extends HTMLElement {
       e.done.setLatLngs(e.doneLL);
 
       const tag = this._tagAt(e, t, pos);
-      if (tag !== e.tag) {
+      const zone = this._zoneAt(pos);
+      if (tag !== e.tag || zone !== e.zone) {
         e.tag = tag;
-        e.marker.setTooltipContent(tag);
-        if (live) live.textContent = tag;
+        e.zone = zone;
+        e.marker.setTooltipContent(escapeHtml(tag) + (zone ? `<small>${escapeHtml(zone)}</small>` : ''));
+        if (live) live.textContent = zone ? `${tag} · ${zone}` : tag;
       }
-      if (e.visible) items.push({ e, ll });
+      if (idx === this._selected && this._accuracy) {
+        this._accuracy.setLatLng(ll);
+        this._accuracy.setRadius(pos.acc || 0);
+      }
+      if (e.visible) items.push({ e, idx, ll });
     });
 
-    if (this._$('follow').checked && items.length && !this._map._animatingZoom) this._follow(items.map((it) => it.ll));
-    layoutMarkers(L, this._map, items);
+    // Following keeps the selected entity in the middle, otherwise all visible ones.
+    const followed = items.filter((it) => this._selected == null || it.idx === this._selected);
+    if (this._$('follow').checked && followed.length && !this._map._animatingZoom) {
+      this._follow(followed.map((it) => it.ll));
+    }
+    this._seenGroups.clear();
+    layoutMarkers(L, this._map, items, this._groups);
+    // A spread group collapses again once its members part or meet someone else.
+    this._spread.forEach((key) => { if (!this._seenGroups.has(key)) this._spread.delete(key); });
+    this._markSelected();
+  }
+
+  /** Enlarges the selected marker or highlights its avatar in a group (Leaflet rebuilds icons when re-added). */
+  _markSelected() {
+    this._ents.forEach((e, i) => {
+      const el = e.marker && e.marker.getElement();
+      if (el) el.classList.toggle('rp-sel', i === this._selected);
+    });
+    this._groups.markers.forEach((m) => {
+      const el = m.getElement();
+      if (el) el.querySelectorAll('.av').forEach((av) => av.classList.toggle('sel', Number(av.dataset.i) === this._selected));
+    });
   }
 
   /** Keeps the centre of the markers in the middle at the user's zoom; zooms out only when they do not fit. */

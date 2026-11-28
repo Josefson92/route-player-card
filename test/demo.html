@@ -43,17 +43,31 @@
     document.getElementById('main').append(card);
     window.card = card;
 
-    // Screenshot helpers: ?width= limits the page width, ?at=HH:MM jumps to that time yesterday.
+    // Screenshot helpers: ?width= limits the page width, ?at=HH:MM jumps to that time within the last 24 h.
     if (q.get('width')) document.getElementById('main').style.maxWidth = q.get('width') + 'px';
     const at = q.get('at');
     if (at) setTimeout(() => {
       const [h, m] = at.split(':').map(Number);
-      const d = new Date(); d.setDate(d.getDate() - 1); d.setHours(h, m, 0, 0);
+      const d = new Date(); d.setHours(h, m, 0, 0);
+      if (d > Date.now()) d.setDate(d.getDate() - 1);
       const range = card.shadowRoot.querySelector('input[type=range]');
       range.value = Math.round(d.getTime() / 1000);
       range.dispatchEvent(new Event('input', { bubbles: true }));
       card._map.fitBounds([[50.080, 14.328], [50.106, 14.396]]);
     }, 800);
+    // ?select=N selects the N-th entity (as a click on its marker would).
+    // Without the zoom animation, which a headless screenshot would catch half-way
+    // (Leaflet reads the zoomAnimation option only when the map is created).
+    if (q.get('select')) setTimeout(() => {
+      card._map._zoomAnimated = false;
+      card._select(Number(q.get('select')));
+    }, 1200);
+    // ?noroutes turns off the routes switch (as a click on it would).
+    if (q.has('noroutes')) setTimeout(() => {
+      const box = card.shadowRoot.getElementById('routes');
+      box.checked = false;
+      box.dispatchEvent(new Event('change'));
+    }, 1000);
   </script>
 </body>
 </html>

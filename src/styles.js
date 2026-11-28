@@ -51,6 +51,8 @@ const cardCss = `
     align-items: center; justify-content: center; font-weight: 600; font-size: 13px; overflow: hidden; flex: none;
   }
   .chip .av img { width: 100%; height: 100%; object-fit: cover; }
+  .chip .av:hover { filter: brightness(1.15); }
+  .chip.sel .av { outline: 2px solid var(--c); outline-offset: 2px; }
   .chip .t1 { font-size: 13px; font-weight: 500; white-space: nowrap; }
   .chip .t1 .live { font-weight: 400; color: var(--secondary-text-color); margin-left: 6px; }
   .chip .t2 { font-size: 11px; color: var(--secondary-text-color); white-space: nowrap; }
@@ -74,13 +76,43 @@ const cardCss = `
     position: absolute; top: 12px; left: 50%; transform: translateX(-50%); z-index: 1000; padding: 6px 14px;
     border-radius: 16px; background: rgba(0, 0, 0, .72); color: #fff; font-size: 13px; pointer-events: none; display: none;
   }
-  .rp-icon .pin {
-    width: 30px; height: 30px; border-radius: 50%; border: 3px solid var(--c); background: var(--c); overflow: hidden;
-    box-shadow: 0 1px 5px rgba(0, 0, 0, .45); display: flex; align-items: center; justify-content: center;
-    color: #fff; font: 600 13px sans-serif; box-sizing: content-box;
+  /* Single marker as on the HA map; sizes must match PIN in constants.js
+     (box 36, arrow 6, dot 8: the dot centre at 46 px is the exact position). */
+  .rp-pin { position: relative; width: 36px; height: 50px; }
+  .rp-pin .head { position: absolute; left: 0; top: 0; width: 36px; height: 42px; transform-origin: 50% 100%; transition: transform .15s; }
+  .rp-pin .box {
+    width: 36px; height: 36px; box-sizing: border-box; border: 3px solid var(--c); border-radius: 10px;
+    background: var(--c); overflow: hidden; box-shadow: 0 1px 5px rgba(0, 0, 0, .45);
+    display: flex; align-items: center; justify-content: center; color: #fff; font: 600 13px sans-serif;
   }
-  .rp-icon .pin img { width: 100%; height: 100%; object-fit: cover; }
+  .rp-pin .box img { width: 100%; height: 100%; object-fit: cover; border-radius: 7px; }
+  .rp-pin .arrow {
+    position: absolute; left: 50%; top: 36px; transform: translateX(-50%);
+    border: 6px solid transparent; border-bottom: 0; border-top-color: var(--c);
+  }
+  .rp-pin .dot {
+    position: absolute; left: 14px; top: 42px; width: 8px; height: 8px; border-radius: 50%;
+    background: var(--c); box-shadow: 0 0 0 2px #fff, 0 1px 3px rgba(0, 0, 0, .5);
+  }
+  .rp-sel .rp-pin .head { transform: scale(1.3); }
   .leaflet-tooltip.rp-tag { padding: 1px 6px; font-size: 11px; font-weight: 600; border-radius: 8px; }
+  .leaflet-tooltip.rp-tag small { display: block; font-size: 10px; font-weight: 400; opacity: .8; text-align: center; }
+  /* Group bubble as on the HA map; sizes must match GROUP in constants.js. */
+  .rp-group {
+    position: relative; display: flex; gap: 6px; padding: 6px; border-radius: 14px;
+    background: rgba(28, 28, 28, .92); box-shadow: 0 2px 8px rgba(0, 0, 0, .4); width: max-content;
+  }
+  .rp-group::after {
+    content: ''; position: absolute; left: 50%; bottom: -7px; transform: translateX(-50%);
+    border: 7px solid transparent; border-bottom: 0; border-top-color: rgba(28, 28, 28, .92);
+  }
+  .rp-group .av {
+    width: 32px; height: 32px; border-radius: 50%; background: var(--c); overflow: hidden; flex: none;
+    display: flex; align-items: center; justify-content: center; color: #fff; font: 600 13px sans-serif;
+    box-sizing: border-box; border: 2px solid var(--c);
+  }
+  .rp-group .av img { width: 100%; height: 100%; object-fit: cover; }
+  .rp-group .av.sel { outline: 2px solid #fff; outline-offset: 1px; }
   .leaflet-container { font: inherit; }
   /* Leaflet focuses the map from script on click, which Chrome treats as :focus-visible,
      so the outline (white lines above and below a full-screen map) would show on every click. */

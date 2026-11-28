@@ -1,21 +1,38 @@
-// Placement of markers and their labels so that they stay readable:
-// markers on top of each other are spread around a circle (with a leader line to the
-// real position) and labels that would overlap move to another side.
+// Placement of markers and their labels so that they stay readable.
+//
+// Markers always sit at their real position. Markers on top of each other are replaced
+// by one group bubble (like the Home Assistant map): the avatars side by side and an
+// arrow pointing at the place. Entities travelling together (a phone lagging behind the
+// car) stay in one group even when they drift apart a little. A clicked group spreads
+// into single markers side by side, each with a short line to its real position.
+// Labels of single markers that would overlap another marker or label move to another side.
 
-import { CLUSTER_PX, TOOLTIP_OFFSETS } from './constants.js';
+import { CLUSTER_PX, GROUP, PIN, PIN_BOX_TOP, SPREAD_GAP, TOGETHER, TOOLTIP_OFFSETS } from './constants.js';
 
-const MARKER_HALF = 16;   // half of the marker box, px
-const LABEL_HEIGHT = 18;  // px
+const LABEL_GAP = 6;      // Leaflet's tooltip margin on the side of the anchor, px
+const LINE_HEIGHT = 13;   // one label line, px
+const LABEL_PADDING = 5;  // vertical padding of a label, px
 const CHAR_WIDTH = 6.5;   // rough label width per character, px
 const DIRECTIONS = ['bottom', 'top', 'right', 'left'];
 
-/** Groups indices of points closer than CLUSTER_PX (union-find). */
-function clusterPoints(points) {
+/** Size of a group bubble for n members, px (its arrow tip is the anchor). */
+export function groupSize(n) {
+  const width = n * GROUP.avatar + (n - 1) * GROUP.gap + 2 * GROUP.padding;
+  const height = GROUP.avatar + 2 * GROUP.padding + GROUP.arrow;
+  return [width, height];
+}
+
+/**
+ * Groups indices of points closer than CLUSTER_PX, or up to TOGETHER.maxPx when
+ * `together(i, j)` says they travel together (union-find).
+ */
+function clusterPoints(points, together) {
   const parent = points.map((_, i) => i);
   const root = (i) => (parent[i] === i ? i : (parent[i] = root(parent[i])));
   for (let i = 0; i < points.length; i++) {
     for (let j = i + 1; j < points.length; j++) {
-      if (points[i].distanceTo(points[j]) < CLUSTER_PX) parent[root(i)] = root(j);
+      const d = points[i].distanceTo(points[j]);
+      if (d < CLUSTER_PX || (d < TOGETHER.maxPx && together(i, j))) parent[root(i)] = root(j);
     }
   }
   const groups = {};
@@ -23,70 +40,127 @@ function clusterPoints(points) {
   return Object.values(groups);
 }
 
-/**
- * Spreads every group of 2+ markers around a circle. Returns display points and, for
- * spread markers, a fixed label direction pointing away from the circle centre.
- */
-function spreadClusters(L, points) {
-  const display = points.slice();
-  const fixedDir = [];
-  for (const group of clusterPoints(points)) {
-    const n = group.length;
-    if (n < 2) continue;
-    const centre = group.reduce((acc, i) => acc.add(points[i]), L.point(0, 0)).divideBy(n);
-    const radius = Math.max(24, 36 / (2 * Math.sin(Math.PI / n)));
-    group.forEach((i, k) => {
-      const angle = -Math.PI / 2 + (2 * Math.PI * k) / n;
-      const cx = Math.cos(angle), sy = Math.sin(angle);
-      display[i] = L.point(centre.x + radius * cx, centre.y + radius * sy);
-      fixedDir[i] = Math.abs(cx) > 0.7 ? (cx > 0 ? 'right' : 'left') : (sy > 0 ? 'bottom' : 'top');
-    });
-  }
-  return { display, fixedDir };
+/** Screen box of a single marker at position p (box, arrow and dot). */
+function markerBox(p) {
+  const half = PIN.box / 2;
+  return [p.x - half, p.y - PIN_BOX_TOP, p.x + half, p.y + PIN.dot / 2];
 }
 
-function labelRect(p, dir, width) {
-  const h = LABEL_HEIGHT, m = MARKER_HALF;
+/** Screen box of a label in direction dir (see TOOLTIP_OFFSETS). */
+function labelRect(p, dir, width, height) {
+  const [ox, oy] = TOOLTIP_OFFSETS[dir];
+  const x = p.x + ox, y = p.y + oy;
   switch (dir) {
-    case 'bottom': return [p.x - width / 2, p.y + m, p.x + width / 2, p.y + m + h];
-    case 'top': return [p.x - width / 2, p.y - m - h, p.x + width / 2, p.y - m];
-    case 'right': return [p.x + m, p.y - h / 2, p.x + m + width, p.y + h / 2];
-    default: return [p.x - m - width, p.y - h / 2, p.x - m, p.y + h / 2];
+    case 'bottom': return [x - width / 2, y + LABEL_GAP, x + width / 2, y + LABEL_GAP + height];
+    case 'top': return [x - width / 2, y - LABEL_GAP - height, x + width / 2, y - LABEL_GAP];
+    case 'right': return [x + LABEL_GAP, y - height / 2, x + LABEL_GAP + width, y + height / 2];
+    default: return [x - LABEL_GAP - width, y - height / 2, x - LABEL_GAP, y + height / 2];
   }
 }
+
+/** Average of the screen points of the given indices. */
+const centroid = (L, points, idxs) => idxs.reduce((acc, i) => acc.add(points[i]), L.point(0, 0)).divideBy(idxs.length);
 
 const overlaps = (a, b) => a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1];
 
+/** Line from the real position to the spread marker (from = null removes it). */
+function setLeader(L, e, from, to) {
+  if (!from) {
+    if (e.leader) e.layer.removeLayer(e.leader);
+    return;
+  }
+  if (!e.leader) e.leader = L.polyline([], { color: e.color, weight: 2, opacity: 0.9, interactive: false });
+  e.leader.setLatLngs([from, to]);
+  if (!e.layer.hasLayer(e.leader)) e.layer.addLayer(e.leader);
+}
+
+/** Shows or hides the single marker of an entity (hidden while it is part of a group). */
+function setGrouped(e, grouped) {
+  if (e.grouped === grouped) return;
+  e.grouped = grouped;
+  if (grouped) e.layer.removeLayer(e.marker);
+  else e.layer.addLayer(e.marker);
+}
+
 /**
- * Lays out the given items { e, ll } on the map: `e` is the entity view with `marker`
- * (Leaflet marker with a permanent tooltip), `leader` (polyline), `tag` (label text) and
- * `dir` (current label direction); `ll` is the real position [lat, lon].
+ * Lays out the given items { e, idx, ll } on the map: `e` is the entity view with
+ * `layer`, `marker` (Leaflet marker with a permanent tooltip), `tag`, `zone` and `dir`
+ * (current label direction); `idx` is its index in the card; `ll` its real position.
+ *
+ * `groups` keeps the group bubbles between frames: `markers` (Map key → marker),
+ * `create(ents)` builds a new bubble, `update(marker, ents)` refreshes its label,
+ * `together(a, b)` tells whether two items travel together, `spread(key, idxs)` whether
+ * the group should be shown spread out. Keys are the entity indices joined by commas.
  */
-export function layoutMarkers(L, map, items) {
+export function layoutMarkers(L, map, items, groups) {
   const real = items.map((it) => map.latLngToContainerPoint(it.ll));
-  const { display, fixedDir } = spreadClusters(L, real);
+  const pos = real.slice(); // where each single marker is drawn (moved when spread)
+  const obstacles = [];   // group bubbles, which labels must not cover
+  const singles = [];
+  const used = new Set();
+  const clusters = clusterPoints(real, (i, j) => groups.together(items[i], items[j]));
+
+  for (const cluster of clusters) {
+    // Fixed order by entity index, so the avatars never swap places.
+    cluster.sort((a, b) => items[a].idx - items[b].idx);
+    const idxs = cluster.map((i) => items[i].idx);
+    const key = idxs.join(',');
+    const spread = cluster.length > 1 && groups.spread(key, idxs);
+    const centre = centroid(L, real, cluster);
+    if (spread) {
+      // Side by side around the centre, in the same order as in the bubble.
+      cluster.forEach((i, k) => {
+        pos[i] = centre.add([(k - (cluster.length - 1) / 2) * (PIN.box + SPREAD_GAP), 0]);
+      });
+    }
+    if (cluster.length === 1 || spread) {
+      singles.push(...cluster);
+      continue;
+    }
+    const ents = cluster.map((i) => items[i].e);
+    used.add(key);
+    let marker = groups.markers.get(key);
+    if (!marker) {
+      marker = groups.create(ents);
+      groups.markers.set(key, marker);
+    }
+    const tip = centre; // the arrow points at the middle of the members
+    marker.setLatLng(map.containerPointToLatLng(tip));
+    groups.update(marker, ents);
+    ents.forEach((e) => setGrouped(e, true));
+    const [w, h] = groupSize(cluster.length);
+    obstacles.push([tip.x - w / 2, tip.y - h, tip.x + w / 2, tip.y]);
+  }
+  for (const [key, marker] of groups.markers) {
+    if (!used.has(key)) {
+      marker.remove();
+      groups.markers.delete(key);
+    }
+  }
 
   items.forEach((it, i) => {
-    const moved = display[i] !== real[i];
-    const shown = moved ? map.containerPointToLatLng(display[i]) : it.ll;
-    it.e.marker.setLatLng(shown);
-    it.e.leader.setLatLngs(moved ? [it.ll, shown] : []);
+    const moved = !pos[i].equals(real[i]);
+    if (moved) it.e.marker.setLatLng(map.containerPointToLatLng(pos[i]));
+    setLeader(L, it.e, moved && it.ll, moved && it.e.marker.getLatLng());
   });
+  singles.forEach((i) => setGrouped(items[i].e, false));
 
-  // Labels are placed greedily; spread markers (fixed direction) go first.
-  const markerBoxes = display.map((p) => [p.x - MARKER_HALF, p.y - MARKER_HALF, p.x + MARKER_HALF, p.y + MARKER_HALF]);
+  // Labels of single markers are placed greedily.
   const placed = [];
-  const order = items.map((_, i) => i).sort((a, b) => (fixedDir[b] ? 1 : 0) - (fixedDir[a] ? 1 : 0));
-  for (const i of order) {
-    const e = items[i].e, p = display[i];
-    const width = (e.tag || '').length * CHAR_WIDTH + 14;
+  for (const i of singles) {
+    const e = items[i].e, p = pos[i];
+    const lines = [e.tag || '', e.zone || ''].filter(Boolean);
+    const width = Math.max(0, ...lines.map((s) => s.length)) * CHAR_WIDTH + 14;
+    const height = Math.max(1, lines.length) * LINE_HEIGHT + LABEL_PADDING;
     const isFree = (dir) => {
-      const r = labelRect(p, dir, width);
-      return !markerBoxes.some((b, k) => k !== i && overlaps(r, b)) && !placed.some((b) => overlaps(r, b));
+      const r = labelRect(p, dir, width, height);
+      return !obstacles.some((b) => overlaps(r, b))
+        && !singles.some((k) => k !== i && overlaps(r, markerBox(pos[k])))
+        && !placed.some((b) => overlaps(r, b));
     };
     // Keep the current direction while it is free, so labels do not jump during playback.
-    const dir = fixedDir[i] || [e.dir, ...DIRECTIONS].find(isFree) || 'bottom';
-    placed.push(labelRect(p, dir, width));
+    const dir = [e.dir, ...DIRECTIONS].find(isFree) || 'bottom';
+    placed.push(labelRect(p, dir, width, height));
     if (dir !== e.dir) {
       e.dir = dir;
       const tooltip = e.marker.getTooltip();

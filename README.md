@@ -28,11 +28,12 @@ the trips back at the speed you like – several people at once.
   picture or initial; show or hide them from a drop-down.
 - **Timeline** showing when each entity was moving; click it to jump.
 - **Stops and distance** detected automatically, GPS noise at home is not counted.
-- **Live labels** on the markers: current speed while moving, how long it has been standing otherwise.
+- **Live labels** on the markers: current speed while moving, how long it has been standing otherwise,
+  and the name of the zone the entity is in.
 - **Smart departure estimate** – when a tracker stays silent during a trip (common for cars),
   the marker waits and then drives at a realistic speed instead of crawling for hours.
-- **Readable when crowded** – markers on top of each other spread around a circle and
-  their labels move out of each other's way.
+- **Readable when crowded** – markers at the same place merge into one bubble with all
+  their avatars (like the Home Assistant map), and labels move out of each other's way.
 - **Follow mode** keeps all markers in view while playing.
 - **Free map** – OpenStreetMap by default, any other tile server configurable, no API key.
 - **Single file**, no CDN – Leaflet is bundled.
@@ -110,7 +111,8 @@ Entity objects:
   click a row to show or hide it.
 - **From – to** with shortcuts *Today*, *Yesterday*, *24 h*, *7 days*; **Load** fetches the history.
 - **▶** plays, the **speed** is remembered in the browser; *skip stops* jumps over the time when
-  nobody moves; *follow* keeps the markers in the middle of the map.
+  nobody moves; *follow* keeps the markers in the middle of the map; *routes* (on by default)
+  hides the route lines and stops when turned off, so only the markers move.
 - Click a **stop** (white circle) on the map to jump to it; hover it for its time and duration.
 
 ## How it works
@@ -151,7 +153,7 @@ Demo options: `?lang=cs`, `?dark=1`, `?panel=1`, `?units=mi`.
 | `src/route-player-card.js` | Entry point, registers the card and the editor |
 | `src/card.js` | The card: UI, map layers, playback |
 | `src/history.js` | Loading history and computing points, stops, trips and distance |
-| `src/layout.js` | Spreading overlapping markers and placing their labels |
+| `src/layout.js` | Grouping markers at the same place and placing their labels |
 | `src/localize.js` | Translations and locale-aware formatting – add a language here |
 | `src/editor.js` | Visual editor |
 | `src/styles.js`, `src/constants.js` | Styles, defaults and tuning values |

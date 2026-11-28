@@ -37,7 +37,9 @@ function rowsToPoints(rows, maxAccuracy, minT) {
     const { latitude: lat, longitude: lon, gps_accuracy: accuracy } = attrs;
     if (typeof lat !== 'number' || typeof lon !== 'number') continue;
     if (typeof accuracy === 'number' && accuracy > maxAccuracy) continue;
-    points.push({ t: Math.max((row.lu || row.lc) * 1000, minT), lat, lon });
+    const point = { t: Math.max((row.lu || row.lc) * 1000, minT), lat, lon };
+    if (typeof accuracy === 'number') point.acc = accuracy; // m, drawn around the selected entity
+    points.push(point);
   }
   return points;
 }
