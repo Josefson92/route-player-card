@@ -11,6 +11,8 @@ the trips back at the speed you like – several people at once.
 Think of it as a GPS track player or a Google-Timeline-like playback for your phones,
 vehicles and other trackers, built on the history Home Assistant already records.
 
+![Route Player Card – playing back a day of trips](https://raw.githubusercontent.com/Josefson92/route-player-card/main/images/demo.gif)
+
 ![Route Player Card – light theme](https://raw.githubusercontent.com/Josefson92/route-player-card/main/images/light.png)
 
 <details>
