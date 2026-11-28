@@ -1,6 +1,6 @@
 {
   "name": "route-player-card",
-  "version": "1.2.4",
+  "version": "1.2.5",
   "description": "Home Assistant Lovelace card that replays location history of people and devices on an OpenStreetMap map.",
   "private": true,
   "type": "module",

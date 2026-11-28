@@ -1,6 +1,6 @@
 # Route Player Card
 
-[![HACS Custom](https://img.shields.io/badge/HACS-Custom-41BDF5.svg)](https://hacs.xyz)
+[![HACS Default](https://img.shields.io/badge/HACS-Default-41BDF5.svg)](https://hacs.xyz)
 [![Release](https://img.shields.io/github/v/release/Josefson92/route-player-card)](https://github.com/Josefson92/route-player-card/releases)
 
 [![Support me on Ko-fi](https://img.shields.io/badge/Support%20me%20on%20Ko--fi-FF5E5B?style=for-the-badge&logo=ko-fi&logoColor=white)](https://ko-fi.com/josefson92)
@@ -49,10 +49,6 @@ the trips back at the speed you like – several people at once.
 2. Install it and reload the browser.
 
 The resource is registered automatically.
-
-If the search does not find it yet, add it as a custom repository first:
-**Settings → Marketplace → Add from link** (or in HACS: **⋮ → Custom repositories**, type **Dashboard**)
-with `https://github.com/Josefson92/route-player-card`.
 
 ### Manual
 

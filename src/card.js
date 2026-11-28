@@ -88,6 +88,12 @@ export class RoutePlayerCard extends HTMLElement {
     return 12;
   }
 
+  // Sections view: take the whole section width, keep the card's own height
+  // (`height` option) and don't let it be squeezed below half a section.
+  getGridOptions() {
+    return { columns: 'full', rows: 'auto', min_columns: 6 };
+  }
+
   set hass(hass) {
     this._hass = hass;
     const key = localeKey(hass);
