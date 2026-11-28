@@ -12,9 +12,9 @@ the trips back at the speed you like – several people at once.
 ![Route Player Card – light theme](https://raw.githubusercontent.com/Josefson92/route-player-card/main/images/light.png)
 
 <details>
-<summary>Dark theme, Czech language</summary>
+<summary>Dark theme</summary>
 
-![Route Player Card – dark theme, Czech](https://raw.githubusercontent.com/Josefson92/route-player-card/main/images/dark.png)
+![Route Player Card – dark theme](https://raw.githubusercontent.com/Josefson92/route-player-card/main/images/dark.png)
 
 </details>
 
