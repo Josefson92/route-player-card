@@ -9,6 +9,20 @@ export function distance(a, b) {
   return 2 * R * Math.asin(Math.min(1, Math.sqrt(x))) // rounding can push x above 1;
 }
 
+/**
+ * Copy of `cfg` with each option from `limits` ({name: [min, max]}) clamped to its range;
+ * values that are not finite numbers are replaced by the one from `defaults`.
+ */
+export function clampNumbers(cfg, limits, defaults) {
+  const out = { ...cfg };
+  for (const [name, [min, max]] of Object.entries(limits)) {
+    const raw = out[name];
+    const value = raw === null || raw === '' || typeof raw === 'boolean' ? NaN : Number(raw);
+    out[name] = Number.isFinite(value) ? Math.min(max, Math.max(min, value)) : defaults[name];
+  }
+  return out;
+}
+
 const pad = (n) => String(n).padStart(2, '0');
 
 /** Local time as a value for <input type="datetime-local">. */

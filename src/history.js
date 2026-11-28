@@ -25,6 +25,15 @@ export function fetchHistory(hass, startMs, endMs, entityIds) {
 }
 
 /**
+ * Rows of one entity from a fetchHistory() result. Only own array values count, so an
+ * id like "toString" or "__proto__" cannot pick up an Object.prototype member.
+ */
+export function historyRows(res, entityId) {
+  const rows = res && Object.prototype.hasOwnProperty.call(res, entityId) ? res[entityId] : null;
+  return Array.isArray(rows) ? rows : [];
+}
+
+/**
  * Converts history rows to points { t, lat, lon }, dropping rows without a location
  * and rows with poor GPS accuracy. Rows without attributes inherit the previous ones.
  * Times earlier than `minT` are clamped to it.
@@ -158,7 +167,7 @@ export async function findArrivals(hass, tracks, from, cfg) {
   }
   open.forEach(({ id, track }) => {
     const stop = track.stops[0];
-    const pts = rowsToPoints(res[id] || [], cfg.max_accuracy, lookbackStart);
+    const pts = rowsToPoints(historyRows(res, id), cfg.max_accuracy, lookbackStart);
     if (!pts.length) return;
     let arr = from, reached = true;
     for (let k = pts.length - 1; k >= 0; k--) {

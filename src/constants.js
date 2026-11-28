@@ -41,6 +41,19 @@ export const DEFAULT_CONFIG = {
   dark_tiles: true,     // invert map tiles when HA uses a dark theme
 };
 
+/**
+ * Allowed range of the numeric options, [min, max]. Values from YAML outside it are
+ * clamped and non-numbers fall back to the default (e.g. stop_minutes: 0 would turn
+ * every GPS point into a stop and freeze the browser).
+ */
+export const NUMBER_LIMITS = {
+  hours: [1, 8760],
+  max_accuracy: [10, 100000],
+  stop_minutes: [1, 1440],
+  stop_radius: [10, 10000],
+  tile_max_zoom: [1, 25],
+};
+
 /** Assumed speed when a tracker stayed silent during a trip, m/s (~40 km/h). */
 export const GAP_SPEED = 11;
 /** Shorter moves are GPS noise, m. */

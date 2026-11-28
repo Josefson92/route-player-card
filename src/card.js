@@ -9,17 +9,20 @@ import * as L from 'leaflet/dist/leaflet-src.esm.js';
 import {
   DEFAULT_COLORS, DEFAULT_CONFIG, DEFAULT_MAP_HEIGHT, DEFAULT_SPEED, DEFAULT_TILE_ATTRIBUTION, DEFAULT_TILE_URL,
   EDITOR_TYPE, EDIT_MODE_SPACE, PANEL_HEIGHT, PIN, PIN_BOX_TOP, SELECT_ZOOM, SPEEDS, SPEED_STORAGE_KEY,
-  TOGETHER, TOOLTIP_OFFSETS,
+  NUMBER_LIMITS, TOGETHER, TOOLTIP_OFFSETS,
 } from './constants.js';
-import { buildTrack, fetchHistory, findArrivals } from './history.js';
+import { buildTrack, fetchHistory, findArrivals, historyRows } from './history.js';
 import { groupSize, layoutMarkers } from './layout.js';
 import { createLocalizer, formatDuration } from './localize.js';
 import { styles } from './styles.js';
-import { distance, escapeHtml, sanitizeAttribution, toInputValue } from './utils.js';
+import { clampNumbers, distance, escapeHtml, sanitizeAttribution, toInputValue } from './utils.js';
 
-/** Card options with defaults applied; empty tile options fall back to OpenStreetMap. */
+/**
+ * Card options with defaults applied and numbers kept in a sane range;
+ * empty tile options fall back to OpenStreetMap.
+ */
 function normalizeConfig(config) {
-  const cfg = { ...DEFAULT_CONFIG, ...config };
+  const cfg = clampNumbers({ ...DEFAULT_CONFIG, ...config }, NUMBER_LIMITS, DEFAULT_CONFIG);
   if (!cfg.tile_url) cfg.tile_url = DEFAULT_TILE_URL;
   if (!cfg.tile_attribution) cfg.tile_attribution = cfg.tile_url === DEFAULT_TILE_URL ? DEFAULT_TILE_ATTRIBUTION : '';
   return cfg;
@@ -470,7 +473,7 @@ export class RoutePlayerCard extends HTMLElement {
     }
     if (stale()) return;
     const range = [from, to];
-    const tracks = this._ents.map((e) => buildTrack(res[e.id] || [], range, this._config));
+    const tracks = this._ents.map((e) => buildTrack(historyRows(res, e.id), range, this._config));
     await findArrivals(this._hass, this._ents.map((e, i) => ({ id: e.id, track: tracks[i] })), from, this._config);
     if (stale()) return;
     this._range = range;

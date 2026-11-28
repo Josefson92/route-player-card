@@ -123,6 +123,19 @@ function pickLanguage(code) {
   return STRINGS[base] ? base : 'en';
 }
 
+/**
+ * Locale for Intl formatters: `code` with "_" turned into "-" (en_US → en-US), or
+ * `fallback` when it is still not a valid BCP 47 tag, so Intl never throws a RangeError.
+ */
+function validLocale(code, fallback) {
+  if (typeof code !== 'string' || !code) return fallback;
+  try {
+    return Intl.getCanonicalLocales(code.replace(/_/g, '-'))[0] || fallback;
+  } catch {
+    return fallback;
+  }
+}
+
 function fill(text, vars) {
   return text.replace(/\{(\w+)\}/g, (m, k) => (k in vars ? String(vars[k]) : m));
 }
@@ -138,7 +151,7 @@ export function createLocalizer(hassOrLang) {
   const lang = pickLanguage(langCode);
   const strings = STRINGS[lang];
   // Number and date formatting use the exact HA locale (e.g. en-GB), texts the base language.
-  const formatLocale = typeof langCode === 'string' && langCode ? langCode : lang;
+  const formatLocale = validLocale(langCode, lang);
   const hour12 = locale.time_format === '12' ? true : locale.time_format === '24' ? false : undefined;
   const imperial = !!(hass && hass.config && hass.config.unit_system && hass.config.unit_system.length === 'mi');
   const plurals = new Intl.PluralRules(formatLocale);
