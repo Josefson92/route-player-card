@@ -7,7 +7,7 @@
 // into single markers side by side, each with a short line to its real position.
 // Labels of single markers that would overlap another marker or label move to another side.
 
-import { CLUSTER_PX, GROUP, PIN, PIN_BOX_TOP, SPREAD_GAP, TOGETHER, TOOLTIP_OFFSETS } from './constants.js';
+import { CLUSTER_PX, GROUP, PIN, PIN_BOX_TOP, SPREAD_GAP, SPREAD_RADIUS, TOGETHER, TOOLTIP_OFFSETS } from './constants.js';
 
 const LABEL_GAP = 6;      // Leaflet's tooltip margin on the side of the anchor, px
 const LINE_HEIGHT = 13;   // one label line, px
@@ -64,17 +64,19 @@ const centroid = (L, points, idxs) => idxs.reduce((acc, i) => acc.add(points[i])
 const overlaps = (a, b) => a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1];
 
 /**
- * Spreads the members of a clicked group on a circle around its centre, clockwise in
- * bubble order. The radius keeps neighbouring markers PIN.box + SPREAD_GAP apart; the
- * start angle keeps the shape symmetric (two side by side, three as a triangle, …).
+ * Spreads the members of a clicked group in a fan above its centre. Members are ordered
+ * left to right by their real positions, so the lines to them never cross and come in
+ * from below (never behind a marker). Neighbouring dots are PIN.box + SPREAD_GAP apart;
+ * the radius grows when the fan would need more than a half circle.
  */
-function spreadOnCircle(cluster, centre, pos) {
+function spreadFan(cluster, centre, pos) {
   const n = cluster.length;
-  const step = (2 * Math.PI) / n;
-  const radius = (PIN.box + SPREAD_GAP) / (2 * Math.sin(step / 2));
-  const start = -Math.PI / 2 - step / 2;
-  cluster.forEach((i, k) => {
-    const angle = start + k * step;
+  const chord = PIN.box + SPREAD_GAP;
+  const radius = Math.max(SPREAD_RADIUS, chord / (2 * Math.sin(Math.PI / (2 * (n - 1)))));
+  const step = 2 * Math.asin(chord / (2 * radius));
+  const order = cluster.slice().sort((a, b) => pos[a].x - pos[b].x); // stable: ties keep bubble order
+  order.forEach((i, k) => {
+    const angle = -Math.PI / 2 + (k - (n - 1) / 2) * step;
     pos[i] = centre.add([radius * Math.cos(angle), radius * Math.sin(angle)]);
   });
 }
@@ -123,7 +125,7 @@ export function layoutMarkers(L, map, items, groups) {
     const key = idxs.join(',');
     const spread = cluster.length > 1 && groups.spread(key, idxs);
     const centre = centroid(L, real, cluster);
-    if (spread) spreadOnCircle(cluster, centre, pos);
+    if (spread) spreadFan(cluster, centre, pos);
     if (cluster.length === 1 || spread) {
       singles.push(...cluster);
       continue;

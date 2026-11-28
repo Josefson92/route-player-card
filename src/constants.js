@@ -63,7 +63,9 @@ export const CLUSTER_PX = 36;
  */
 export const TOGETHER = { lagS: 120, stepS: 5, meters: 100, maxPx: 200 };
 /** Gap between the markers of a spread group, px. */
-export const SPREAD_GAP = 12;
+export const SPREAD_GAP = 24;
+/** Smallest distance of a spread marker's dot from the group centre, px. */
+export const SPREAD_RADIUS = 60;
 /** Group bubble geometry, px (must match .rp-group in styles.js). */
 export const GROUP = { avatar: 32, gap: 6, padding: 6, arrow: 7 };
 /**
