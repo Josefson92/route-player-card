@@ -34,6 +34,7 @@ the trips back at the speed you like – several people at once.
   the marker waits and then drives at a realistic speed instead of crawling for hours.
 - **Readable when crowded** – markers at the same place merge into one bubble with all
   their avatars (like the Home Assistant map), and labels move out of each other's way.
+  Click the bubble to spread it into a fan of single markers, click the map to collapse it.
 - **Follow mode** keeps all markers in view while playing.
 - **Free map** – OpenStreetMap by default, any other tile server configurable, no API key.
 - **Single file**, no CDN – Leaflet is bundled.
