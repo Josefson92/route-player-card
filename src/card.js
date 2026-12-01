@@ -207,12 +207,16 @@ export class RoutePlayerCard extends HTMLElement {
             </div>
           </div>
           <div class="range">
-            <input type="datetime-local" id="from"> – <input type="datetime-local" id="to">
-            <button class="b" data-q="today">${t('today')}</button>
-            <button class="b" data-q="yesterday">${t('yesterday')}</button>
-            <button class="b" data-q="24">${t('last_24h')}</button>
-            <button class="b" data-q="168">${t('last_7d')}</button>
-            <button class="b primary" id="load">${t('load')}</button>
+            <div class="dates">
+              <input type="datetime-local" id="from"><span class="sep">–</span><input type="datetime-local" id="to">
+            </div>
+            <div class="quick">
+              <button class="b" data-q="today">${t('today')}</button>
+              <button class="b" data-q="yesterday">${t('yesterday')}</button>
+              <button class="b" data-q="24">${t('last_24h')}</button>
+              <button class="b" data-q="168">${t('last_7d')}</button>
+              <button class="b primary" id="load">${t('load')}</button>
+            </div>
           </div>
         </div>
         <div class="mapbox"><div id="map"></div><div class="msg" id="msg"></div></div>

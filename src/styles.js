@@ -56,7 +56,25 @@ const cardCss = `
   .chip .t1 { font-size: 13px; font-weight: 500; white-space: nowrap; }
   .chip .t1 .live { font-weight: 400; color: var(--secondary-text-color); margin-left: 6px; }
   .chip .t2 { font-size: 11px; color: var(--secondary-text-color); white-space: nowrap; }
-  .range { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .range { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; }
+  .dates, .quick { display: flex; gap: 6px; align-items: center; }
+  .quick { flex-wrap: wrap; }
+  /* Narrow card (phone, small column): the dates share one row each and the presets fill
+     the row below, instead of wrapping one by one and leaving the dash or a preset dangling. */
+  .wrap { container-type: inline-size; }
+  @container (max-width: 560px) {
+    .toolbar { flex-direction: column; align-items: stretch; }
+    .ents { align-self: flex-start; }
+    .range, .dates, .quick { width: 100%; }
+    .dates { flex-direction: column; align-items: stretch; }
+    .dates input { width: 100%; box-sizing: border-box; }
+    .dates .sep { display: none; }
+    .quick { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    .quick .b { padding-inline: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .quick #load { grid-column: 1 / -1; }
+    /* Play button and timeline share the first player row. */
+    .player .timeline { flex: 1 1 0; min-width: 0; }
+  }
   input[type=datetime-local], select {
     font: inherit; font-size: 13px; padding: 4px 6px; border-radius: 6px; border: 1px solid var(--divider-color);
     background: var(--card-background-color); color: inherit; color-scheme: light dark;
