@@ -73,7 +73,11 @@ const cardCss = `
     .dates #from { grid-row: 1; }
     .dates #to { grid-row: 2; }
     .dates .step[data-step="1"] { grid-column: 3; grid-row: 1 / 3; }
-    .range { order: 1; } /* the Live button stays on the first row, next to the entity picker */
+    .range { order: 1; width: 100%; } /* the Live button stays on the first row, next to the entity picker */
+    /* The buttons stretch to fill their row; Load stays on it when it fits, otherwise it
+       takes the whole row below instead of dangling at its start. */
+    .quick { width: 100%; }
+    .quick .b { flex: 1 1 auto; white-space: nowrap; }
   }
   /* Live button: names the mode it switches to. In live mode a red badge shows the current
      mode, and only the map, the markers and the options stay. */
@@ -169,6 +173,7 @@ const cardCss = `
 
   /* player: play button, timeline, speed and options */
   .player {
+    container-type: inline-size;
     display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px;
     padding: 8px 12px; border-top: 1px solid var(--divider-color);
   }
@@ -177,6 +182,11 @@ const cardCss = `
     color: var(--text-primary-color, #fff); font-size: 16px; cursor: pointer; flex: none;
   }
   .timeline { flex: 1 1 300px; min-width: 200px; display: flex; flex-direction: column; gap: 2px; }
+  /* Narrow card: the play button stays beside the timeline (the timeline takes the rest of
+     that row), time, speed and options go to the row below. */
+  @container (max-width: 520px) {
+    .timeline { flex: 1 1 calc(100% - 52px); min-width: 0; }
+  }
   .activity { position: relative; cursor: pointer; max-height: 64px; overflow-y: auto; overflow-x: hidden; }
   .activity .row {
     position: relative; height: var(--rh, 5px); margin: 1px 0;
