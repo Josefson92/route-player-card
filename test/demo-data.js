@@ -100,7 +100,7 @@ export function createDemoHass({ lang = 'en', dark = false, units } = {}) {
   DEMO_ENTITIES.forEach((e) => {
     const last = allRows[e.entity][allRows[e.entity].length - 1];
     states[e.entity] = {
-      entity_id: e.entity, state: 'not_home',
+      entity_id: e.entity, state: 'not_home', last_updated: new Date(last.lu * 1000).toISOString(), // read by live mode
       attributes: { friendly_name: `${e.name} tracker`, ...last.a, source_type: 'gps' },
     };
   });

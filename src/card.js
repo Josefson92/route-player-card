@@ -4,18 +4,25 @@
 // Leaflet layers → _render() moves markers to the time `_t` (on slider input, timeline
 // click or every animation frame while playing) → layoutMarkers() groups markers at the
 // same place and keeps labels readable.
+//
+// Live mode (_startLive): the same pipeline over a short window ending now; new positions
+// come from the entity states HA pushes to the card (_liveUpdate), nothing is polled.
 
 import * as L from 'leaflet/dist/leaflet-src.esm.js';
 import {
   DEFAULT_COLORS, DEFAULT_CONFIG, DEFAULT_MAP_HEIGHT, DEFAULT_SPEED, DEFAULT_TILE_ATTRIBUTION, DEFAULT_TILE_URL,
-  EDITOR_TYPE, EDIT_MODE_SPACE, PANEL_HEIGHT, PIN, PIN_BOX_TOP, SELECT_ZOOM, SPEEDS, SPEED_STORAGE_KEY,
-  NUMBER_LIMITS, TOGETHER, TOOLTIP_OFFSETS,
+  EDITOR_TYPE, EDIT_MODE_SPACE, LIVE, PANEL_HEIGHT, PIN, PIN_BOX_TOP, SELECT_ZOOM, SPEEDS, SPEED_STORAGE_KEY,
+  NUMBER_LIMITS, TOGETHER, TOOLTIP_OFFSETS, ZONES_STORAGE_KEY,
 } from './constants.js';
-import { buildTrack, fetchHistory, findArrivals, historyRows } from './history.js';
+import {
+  analyseTrack, buildTrack, fetchHistory, findArrivals, historyRows, liveSpeed, segmentSpeed, trackPoints,
+} from './history.js';
 import { groupSize, layoutMarkers } from './layout.js';
 import { createLocalizer, formatDuration } from './localize.js';
 import { styles } from './styles.js';
-import { clampNumbers, distance, escapeHtml, sanitizeAttribution, toInputValue } from './utils.js';
+import {
+  clampNumbers, distance, escapeHtml, sanitizeAttribution, shiftRange, tileReferrerPolicy, toInputValue,
+} from './utils.js';
 
 /**
  * Card options with defaults applied and numbers kept in a sane range;
@@ -39,6 +46,9 @@ function safeColor(value, fallback) {
 
 const EMPTY_TRACK = { pts: [], segs: [], stops: [], moves: [], meters: 0 };
 
+/** Material Design "history" icon (the Live button in live mode). */
+const HISTORY_ICON = 'M13.5 8H12v5l4.28 2.54.72-1.21-3.5-2.08V8M13 3a9 9 0 0 0-9 9H1l3.96 4.03L9 12H6a7 7 0 0 1 7-7 7 7 0 0 1 7 7 7 7 0 0 1-7 7c-1.93 0-3.68-.79-4.94-2.06l-1.42 1.42A8.9 8.9 0 0 0 13 21a9 9 0 0 0 9-9 9 9 0 0 0-9-9';
+
 /** Settings that affect texts and formatting; the localizer is rebuilt only when they change. */
 function localeKey(hass) {
   const loc = hass.locale || {};
@@ -59,6 +69,7 @@ export class RoutePlayerCard extends HTMLElement {
       .filter((c) => c && typeof c.entity === 'string' && c.entity);
     if (!items.length) throw new Error(createLocalizer(this._hass || undefined).t('error_entities'));
     this._config = normalizeConfig(config);
+    this._live = this._config.live === true; // the Live button switches it while the card runs
     this._ents = items.map((c, i) => {
       const fallback = DEFAULT_COLORS[i % DEFAULT_COLORS.length];
       return {
@@ -108,6 +119,7 @@ export class RoutePlayerCard extends HTMLElement {
       this._built = true;
       this._build();
     }
+    if (this._live) this._liveUpdate();
   }
 
   // Set by HA: editMode while editing the dashboard, preview in the card editor,
@@ -124,10 +136,13 @@ export class RoutePlayerCard extends HTMLElement {
     if (this._map) setTimeout(() => this._map && this._map.invalidateSize(), 50);
     if (this._onOutsideClick) document.addEventListener('click', this._onOutsideClick);
     this._applyHeight();
+    // Live updates stop while detached (another view); catch up on what was missed.
+    if (this._live && this._map && this._liveFrom == null) this._startLive(true);
   }
 
   disconnectedCallback() {
     this._pause();
+    this._stopLive();
     if (this._onOutsideClick) document.removeEventListener('click', this._onOutsideClick);
   }
 
@@ -171,6 +186,7 @@ export class RoutePlayerCard extends HTMLElement {
 
   _rebuild() {
     this._pause();
+    this._stopLive();
     if (this._sizeRo) this._sizeRo.disconnect();
     if (this._ro) this._ro.disconnect();
     if (this._map) this._map.remove();
@@ -180,6 +196,7 @@ export class RoutePlayerCard extends HTMLElement {
     this._range = null;
     this._followZoom = null;
     this._loaded = false;
+    this._liveTracks = false;
     this._build();
   }
 
@@ -207,13 +224,24 @@ export class RoutePlayerCard extends HTMLElement {
             </div>
           </div>
           <div class="range">
-            <input type="datetime-local" id="from"> – <input type="datetime-local" id="to">
-            <button class="b" data-q="today">${t('today')}</button>
-            <button class="b" data-q="yesterday">${t('yesterday')}</button>
-            <button class="b" data-q="24">${t('last_24h')}</button>
-            <button class="b" data-q="168">${t('last_7d')}</button>
-            <button class="b primary" id="load">${t('load')}</button>
+            <div class="dates">
+              <button class="b step" data-step="-1" title="${t('prev_range')}">‹</button>
+              <input type="datetime-local" id="from"><span class="dash">–</span><input type="datetime-local" id="to">
+              <button class="b step" data-step="1" title="${t('next_range')}">›</button>
+            </div>
+            <div class="quick">
+              <button class="b" data-q="today">${t('today')}</button>
+              <button class="b" data-q="yesterday">${t('yesterday')}</button>
+              <button class="b" data-q="24">${t('last_24h')}</button>
+              <button class="b" data-q="168">${t('last_7d')}</button>
+              <button class="b primary" id="load">${t('load')}</button>
+            </div>
           </div>
+          <span class="livebadge"><span class="dot"></span>${t('live_badge')}</span>
+          <button class="b livebtn" id="livebtn">
+            <span class="tolive"><span class="dot"></span>${t('live')}</span>
+            <span class="tohist"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${HISTORY_ICON}"/></svg>${t('history')}</span>
+          </button>
         </div>
         <div class="mapbox"><div id="map"></div><div class="msg" id="msg"></div></div>
         <div class="player">
@@ -225,9 +253,16 @@ export class RoutePlayerCard extends HTMLElement {
           <div class="now" id="now">–</div>
           <select id="speed" title="${t('speed_title')}">${SPEEDS.map((v) =>
             `<option value="${v}"${v === speed0 ? ' selected' : ''}>${this._i18n.playbackSpeed(v)}</option>`).join('')}</select>
-          <label title="${t('skip_stops_title')}"><input type="checkbox" id="skip" checked>${t('skip_stops')}</label>
-          <label title="${t('follow_title')}"><input type="checkbox" id="follow">${t('follow')}</label>
-          <label title="${t('routes_title')}"><input type="checkbox" id="routes" checked>${t('routes')}</label>
+          <div class="opts" id="opts">
+            <button class="b" id="optbtn" title="${t('options_title')}">${t('options')} ▾</button>
+            <div class="pop up" id="optpop">
+              <label class="histonly" title="${t('skip_stops_title')}"><input type="checkbox" id="skip" checked>${t('skip_stops')}</label>
+              <label title="${t('follow_title')}"><input type="checkbox" id="follow">${t('follow')}</label>
+              <label class="histonly" title="${t('routes_title')}"><input type="checkbox" id="routes" checked>${t('routes')}</label>
+              <label title="${t('zones_title')}"><input type="checkbox" id="zones" checked>${t('zones')}</label>
+              <label title="${t('passive_zones_title')}" id="passivelbl" hidden><input type="checkbox" id="passive" checked>${t('passive_zones')}</label>
+            </div>
+          </div>
         </div>
       </div>`;
     this._$ = (id) => root.getElementById(id);
@@ -236,6 +271,7 @@ export class RoutePlayerCard extends HTMLElement {
     this._$('to').value = toInputValue(now);
     this._$('from').value = toInputValue(new Date(now - this._config.hours * 3600e3));
 
+    this._showLiveMode();
     this._bindEvents(root);
     this._renderChips();
     this._initWhenSized();
@@ -252,14 +288,17 @@ export class RoutePlayerCard extends HTMLElement {
       this._sizeRo.disconnect();
       this._sizeRo = null;
       this._initMap();
-      this._load();
+      if (this._live) this._startLive();
+      else this._load();
     });
     this._sizeRo.observe(el);
   }
 
   _bindEvents(root) {
     root.querySelectorAll('[data-q]').forEach((b) => b.addEventListener('click', () => this._quickRange(b.dataset.q)));
+    root.querySelectorAll('[data-step]').forEach((b) => b.addEventListener('click', () => this._stepRange(Number(b.dataset.step))));
     this._$('load').addEventListener('click', () => this._load());
+    this._$('livebtn').addEventListener('click', () => this._setLive(!this._live));
     this._$('play').addEventListener('click', () => (this._playing ? this._pause() : this._play()));
     this._$('speed').addEventListener('change', (ev) => {
       try { localStorage.setItem(SPEED_STORAGE_KEY, ev.target.value); } catch (err) { /* storage unavailable */ }
@@ -268,6 +307,11 @@ export class RoutePlayerCard extends HTMLElement {
       if (ev.target.checked && this._map) { this._followZoom = this._map.getZoom(); this._render(); }
     });
     this._$('routes').addEventListener('change', () => this._applyRoutes());
+    this._restoreZoneSwitches();
+    ['zones', 'passive'].forEach((id) => this._$(id).addEventListener('change', () => {
+      this._saveZoneSwitches();
+      this._applyZones();
+    }));
     this._$('slider').addEventListener('input', (ev) => { this._t = Number(ev.target.value) * 1000; this._render(); });
     this._$('activity').addEventListener('click', (ev) => {
       if (!this._range) return;
@@ -277,13 +321,16 @@ export class RoutePlayerCard extends HTMLElement {
       this._render();
     });
     this._$('entbtn').addEventListener('click', () => this._$('pop').classList.toggle('open'));
+    this._$('optbtn').addEventListener('click', () => this._$('optpop').classList.toggle('open'));
     root.querySelectorAll('[data-all]').forEach((b) => b.addEventListener('click', () => {
       this._ents.forEach((e) => { e.visible = b.dataset.all === '1'; });
       this._visibilityChanged();
     }));
-    // A click outside the entity picker closes it.
+    // A click outside a pop-up (entity picker, options) closes it.
     this._onOutsideClick = (ev) => {
-      if (!ev.composedPath().includes(this._$('ents'))) this._$('pop').classList.remove('open');
+      const path = ev.composedPath();
+      if (!path.includes(this._$('ents'))) this._$('pop').classList.remove('open');
+      if (!path.includes(this._$('opts'))) this._$('optpop').classList.remove('open');
     };
     document.addEventListener('click', this._onOutsideClick);
   }
@@ -293,17 +340,15 @@ export class RoutePlayerCard extends HTMLElement {
     // trackResize off: the ResizeObserver below covers it, and Leaflet's window listener
     // would keep a removed card in memory.
     const map = L.map(this._$('map'), { preferCanvas: true, zoomControl: true, trackResize: false });
-    // HA serves pages with Referrer-Policy: no-referrer, but the OSM tile servers block
-    // requests without a Referer (403 "Access blocked"), so send at least the origin.
+    // Only the OSM tile servers get the origin of the HA page as Referer (see tileReferrerPolicy).
     this._tiles = L.tileLayer(cfg.tile_url, {
       maxZoom: cfg.tile_max_zoom,
       attribution: sanitizeAttribution(cfg.tile_attribution),
-      referrerPolicy: 'strict-origin-when-cross-origin',
+      referrerPolicy: tileReferrerPolicy(cfg.tile_url, cfg.tile_referrer),
     }).addTo(map);
     this._applyDarkTiles();
     const home = this._hass.config;
     map.setView([home.latitude, home.longitude], 13);
-    this._drawZones(map);
     this._groups = {
       layer: L.layerGroup().addTo(map),
       markers: new Map(),
@@ -334,9 +379,10 @@ export class RoutePlayerCard extends HTMLElement {
     this._ro = new ResizeObserver(() => map.invalidateSize());
     this._ro.observe(this._$('map'));
     this._map = map;
+    this._drawZones();
   }
 
-  _drawZones(map) {
+  _drawZones() {
     this._zones = Object.values(this._hass.states)
       .filter((s) => s.entity_id.startsWith('zone.') && s.attributes.latitude != null)
       .map((z) => ({
@@ -348,11 +394,42 @@ export class RoutePlayerCard extends HTMLElement {
       }));
     this._zones.forEach((z) => {
       const circle = L.circle([z.lat, z.lon], { radius: z.radius, color: '#888', weight: 1, opacity: 0.5, fillOpacity: 0.06 })
-        .bindTooltip(escapeHtml(z.name)).addTo(map);
+        .bindTooltip(escapeHtml(z.name));
+      z.circle = circle;
       // Someone visible is in the zone → its name is already in their label, skip the duplicate.
       circle.on('tooltipopen', () => {
         if ((this._ents || []).some((e) => e.visible && e.marker && e.zone === z.name)) circle.closeTooltip();
       });
+    });
+    // The passive-zone switch is offered only when there is such a zone.
+    this._$('passivelbl').hidden = !this._zones.some((z) => z.passive);
+    this._applyZones();
+  }
+
+  /** Sets the zone switches as the viewer left them in this browser (default: both on). */
+  _restoreZoneSwitches() {
+    let saved = null;
+    try { saved = JSON.parse(localStorage.getItem(ZONES_STORAGE_KEY)); } catch (err) { /* storage unavailable or invalid */ }
+    if (!saved || typeof saved !== 'object') return;
+    if (typeof saved.zones === 'boolean') this._$('zones').checked = saved.zones;
+    if (typeof saved.passive === 'boolean') this._$('passive').checked = saved.passive;
+  }
+
+  _saveZoneSwitches() {
+    const value = JSON.stringify({ zones: this._$('zones').checked, passive: this._$('passive').checked });
+    try { localStorage.setItem(ZONES_STORAGE_KEY, value); } catch (err) { /* storage unavailable */ }
+  }
+
+  /** Shows or hides the zone circles; passive zones have a switch of their own. */
+  _applyZones() {
+    if (!this._map || !this._zones) return;
+    const zones = this._$('zones').checked;
+    const passive = this._$('passive');
+    passive.disabled = !zones;
+    this._zones.forEach((z) => {
+      const show = zones && (!z.passive || passive.checked);
+      if (show) z.circle.addTo(this._map);
+      else z.circle.remove();
     });
   }
 
@@ -377,6 +454,18 @@ export class RoutePlayerCard extends HTMLElement {
     } else {
       from = new Date(now - Number(q) * 3600e3);
     }
+    this._setRange(from, to);
+  }
+
+  /** Moves the chosen range one step back or forward (see shiftRange) and loads it. */
+  _stepRange(step) {
+    const from = new Date(this._$('from').value), to = new Date(this._$('to').value);
+    if (isNaN(from) || isNaN(to) || from >= to) { this._load(); return; } // _load reports the bad range
+    const range = shiftRange(from, to, step, new Date());
+    if (range) this._setRange(...range);
+  }
+
+  _setRange(from, to) {
     this._$('from').value = toInputValue(from);
     this._$('to').value = toInputValue(to);
     this._load();
@@ -405,14 +494,15 @@ export class RoutePlayerCard extends HTMLElement {
   /** Avatar contents: the picture, or the first letter of the name. */
   _avatar(e) {
     const pic = this._entPicture(e);
-    return pic ? `<img src="${escapeHtml(pic)}" alt="">` : escapeHtml(this._entName(e).slice(0, 1).toUpperCase());
+    return pic ? `<img src="${escapeHtml(pic)}" alt="" referrerpolicy="no-referrer">` : escapeHtml(this._entName(e).slice(0, 1).toUpperCase());
   }
 
   _renderChips() {
     const { t } = this._i18n;
     const box = this._$('chips');
     box.innerHTML = this._ents.map((e, i) => {
-      const stats = e.pts.length
+      // Distance and stops describe a chosen range, not the short live window.
+      const stats = this._live || this._liveTracks ? '' : e.pts.length
         ? t('stats', { distance: this._i18n.distance(e.meters), stops: t('stops', { n: e.stops.length }) })
         : (this._loaded ? t('no_data') : '');
       const sel = i === this._selected ? ' sel' : '';
@@ -485,6 +575,7 @@ export class RoutePlayerCard extends HTMLElement {
     this._range = range;
     this._ents.forEach((e, i) => Object.assign(e, tracks[i]));
     this._loaded = true;
+    this._liveTracks = false;
     this._drawLayers();
     this._renderChips();
     this._renderTimeline();
@@ -502,6 +593,160 @@ export class RoutePlayerCard extends HTMLElement {
     this._fitBounds();
     this._render();
     this._msg(this._ents.some((e) => e.pts.length) ? '' : t('msg_no_positions'));
+  }
+
+  /* ---------- live mode ---------- */
+
+  /** Live button: live mode, or back to the history of the last `hours` up to now. */
+  _setLive(on) {
+    this._live = on;
+    this._showLiveMode();
+    this._$('optpop').classList.remove('open');
+    this._applyRoutes();
+    this._renderChips();
+    if (on) {
+      this._startLive();
+    } else {
+      // Routes and stats stay hidden until _load replaces the live tracks (see _liveTracks).
+      this._stopLive();
+      const now = new Date();
+      this._setRange(new Date(now - this._config.hours * 3600e3), now);
+    }
+  }
+
+  /** Mode attribute for the styles; the Live button names the mode it switches to. */
+  _showLiveMode() {
+    this.toggleAttribute('rp-live', this._live);
+    this._$('livebtn').title = this._i18n.t(this._live ? 'history_title' : 'live_title');
+  }
+
+  /**
+   * Loads the last LIVE.historyH hours (stops need some history), then keeps the tracks
+   * up to date from the states HA pushes (see _liveUpdate). `quiet`: no loading message, and
+   * when live positions are already on the map, it stays where it is (reconnecting, a retry,
+   * or renewing a window that grew too long). A failed load is retried after LIVE.retryMs.
+   */
+  async _startLive(quiet = false) {
+    if (!this._map) return;
+    const { t } = this._i18n;
+    this._stopLive();
+    this._pause();
+    const keepView = quiet && this._liveTracks;
+    if (!quiet) this._msg(t('msg_loading'));
+    const to = Date.now(), from = to - LIVE.historyH * 3600e3;
+    const loadId = this._loadId = (this._loadId || 0) + 1;
+    const map = this._map;
+    const stale = () => loadId !== this._loadId || this._map !== map || !this._live || !this.isConnected;
+    let res;
+    try {
+      res = await fetchHistory(this._hass, from, to, this._ents.map((e) => e.id));
+    } catch (err) {
+      if (stale()) return;
+      this._msg(t('msg_load_error', { error: err.message || err.code || err }));
+      // Without a retry the markers would freeze, e.g. after a dropped connection while
+      // renewing the window on an unattended wall tablet.
+      this._liveRetry = setTimeout(() => this._startLive(true), LIVE.retryMs);
+      return;
+    }
+    if (stale()) return;
+    this._ents.forEach((e) => {
+      e.rows = historyRows(res, e.id).slice();
+      e.liveState = this._hass.states[e.id];
+      if (e.liveState) this._liveAppend(e, e.liveState); // may have changed while loading
+    });
+    const range = [from, to];
+    const tracks = this._ents.map((e) => buildTrack(e.rows, range, this._config));
+    await findArrivals(this._hass, this._ents.map((e, i) => ({ id: e.id, track: tracks[i] })), from, this._config);
+    if (stale()) return;
+    this._ents.forEach((e, i) => {
+      // Rebuilding the track loses the arrival found before the window; keep it for _liveRefresh.
+      const first = tracks[i].stops[0];
+      e.liveArr = first && first.t0 === from ? { arr: first.arr, arrOpen: first.arrOpen } : null;
+      e.liveDirty = false; // e.pts match e.rows
+      Object.assign(e, tracks[i]);
+    });
+    this._liveFrom = from;
+    this._range = range;
+    this._t = to;
+    this._loaded = true;
+    this._liveTracks = true;
+    if (keepView) this._liveRefresh(); // keeps the markers, the view and the selection
+    else {
+      this._drawLayers();
+      this._renderChips();
+      this._fitBounds();
+      this._render();
+    }
+    this._msg(this._ents.some((e) => e.pts.length) ? '' : t('msg_no_positions'));
+    this._liveTimer = setInterval(() => this._liveRefresh(), LIVE.tickMs);
+  }
+
+  _stopLive() {
+    clearInterval(this._liveTimer);
+    clearTimeout(this._liveQueued);
+    clearTimeout(this._liveRetry);
+    this._liveTimer = null;
+    this._liveQueued = null;
+    this._liveRetry = null;
+    this._liveFrom = null;
+  }
+
+  /** Called on every hass update: appends new positions of the tracked entities. */
+  _liveUpdate() {
+    if (this._liveFrom == null) return;
+    let changed = false;
+    this._ents.forEach((e) => {
+      const s = this._hass.states[e.id];
+      if (!s || s === e.liveState) return; // HA replaces the state object on every change
+      e.liveState = s;
+      if (this._liveAppend(e, s)) changed = true;
+    });
+    // Several entities often update within a moment (person + its tracker): redraw once.
+    if (changed && !this._liveQueued) {
+      this._liveQueued = setTimeout(() => { this._liveQueued = null; this._liveRefresh(); }, 500);
+    }
+  }
+
+  /** Adds the state as a history row ({ lu, a } as fetchHistory returns them) if it is newer. */
+  _liveAppend(e, s) {
+    const lu = Date.parse(s.last_updated) / 1000;
+    const last = e.rows[e.rows.length - 1];
+    if (!isFinite(lu) || (last && lu <= (last.lu || last.lc))) return false;
+    e.rows.push({ lu, a: s.attributes });
+    e.liveDirty = true;
+    return true;
+  }
+
+  /**
+   * Rebuilds the tracks up to now and moves the markers there (new positions and labels).
+   * Points are filtered again only for entities with new rows; the rest just get stops and
+   * movement up to now (a stop at the end grows with time).
+   */
+  _liveRefresh() {
+    if (!this._live || this._liveFrom == null || !this._map) return;
+    const now = Date.now();
+    if (now - this._liveFrom > LIVE.maxWindowH * 3600e3) { this._startLive(true); return; }
+    const range = [this._liveFrom, now];
+    let newMarkers = false;
+    this._ents.forEach((e) => {
+      if (e.liveDirty) e.pts = trackPoints(e.rows, range[0], this._config);
+      e.liveDirty = false;
+      const track = analyseTrack(e.pts, now, this._config);
+      const first = track.stops[0];
+      if (e.liveArr && first && first.t0 === range[0]) Object.assign(first, e.liveArr);
+      if (track.pts.length && !e.marker) newMarkers = true; // first position of this entity
+      Object.assign(e, track);
+      e.doneIdx = -1;
+    });
+    this._range = range;
+    this._t = now;
+    if (newMarkers) {
+      // Rare (an entity got its first position): markers are rebuilt, which clears the selection.
+      const selected = this._selected;
+      this._drawLayers();
+      if (selected != null) this._select(selected);
+    }
+    this._render();
   }
 
   /* ---------- map layers ---------- */
@@ -662,7 +907,8 @@ export class RoutePlayerCard extends HTMLElement {
 
   /** Shows or hides the route lines and stops; the markers stay. */
   _applyRoutes() {
-    const show = this._$('routes').checked;
+    // Live mode shows markers only; its short window is no route (also before _load replaces it).
+    const show = this._$('routes').checked && !this._live && !this._liveTracks;
     this._ents.forEach((e) => {
       if (!e.track) return;
       if (show) e.layer.addLayer(e.track);
@@ -670,8 +916,10 @@ export class RoutePlayerCard extends HTMLElement {
     });
   }
 
+  /** Fits the visible routes, or in live mode the current positions. */
   _fitBounds() {
-    const pts = this._ents.filter((e) => e.visible).flatMap((e) => e.pts.map((p) => [p.lat, p.lon]));
+    const pts = this._ents.filter((e) => e.visible && e.pts.length)
+      .flatMap((e) => (this._live ? e.pts.slice(-1) : e.pts).map((p) => [p.lat, p.lon]));
     if (pts.length) this._map.fitBounds(L.latLngBounds(pts).pad(0.1), { maxZoom: 16 });
   }
 
@@ -686,7 +934,7 @@ export class RoutePlayerCard extends HTMLElement {
     const rowHeight = Math.max(2, Math.min(5, Math.floor(42 / Math.max(1, rows.length)) - 1));
     box.style.setProperty('--rh', `${rowHeight}px`);
     box.innerHTML = rows.map((e) => `<div class="row">${e.moves.map(([start, end]) =>
-      `<div class="bar" style="left:${pct(start - a)}%;width:${pct(Math.max(0, end - start))}%;background:${escapeHtml(e.color)}"></div>`,
+      `<div class="bar" style="left:${pct(start - a)}%;width:${pct(Math.max(0, end - start))}%;background-color:${escapeHtml(e.color)}"></div>`,
     ).join('')}</div>`).join('') + '<div class="cursor" id="cursor"></div>';
   }
 
@@ -742,12 +990,11 @@ export class RoutePlayerCard extends HTMLElement {
     const a = p[lo], b = p[lo + 1], seg = e.segs[lo];
     if (t < seg.dep) return { lat: a.lat, lon: a.lon, i: lo, speed: 0, acc: a.acc }; // still waiting to depart
     const f = (t - seg.dep) / (b.t - seg.dep);
-    const dt = (b.t - seg.dep) / 1000;
     return {
       lat: a.lat + (b.lat - a.lat) * f,
       lon: a.lon + (b.lon - a.lon) * f,
       i: lo,
-      speed: seg.move && dt > 0 ? seg.dist / dt : 0,
+      speed: segmentSpeed(seg, b),
       acc: a.acc, // accuracy of the last real point
     };
   }
@@ -758,7 +1005,11 @@ export class RoutePlayerCard extends HTMLElement {
     if (t < e.pts[0].t) return tr('tag_no_position');
     if (pos.speed > 0.5) return this._i18n.speed(pos.speed);
     const stop = e.stops.find((s) => t >= s.t0 && t <= s.t1);
-    if (!stop) return tr('tag_stopped');
+    if (!stop) {
+      // Live: the marker sits on the last point (speed 0), so take the speed of the last segments.
+      const speed = this._live ? liveSpeed(e, t, LIVE.movingMs) : 0;
+      return speed > 0.5 ? this._i18n.speed(speed) : tr('tag_stopped');
+    }
     return tr(stop.arrOpen ? 'tag_stopped_over' : 'tag_stopped_for', { duration: formatDuration((t - stop.arr) / 1000) });
   }
 

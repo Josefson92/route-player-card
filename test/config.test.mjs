@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 globalThis.__CARD_VERSION__ = 'test';
+globalThis.__CARD_DEV__ = false;
 const { DEFAULT_CONFIG, NUMBER_LIMITS } = await import('../src/constants.js');
 const { historyRows } = await import('../src/history.js');
 const { clampNumbers } = await import('../src/utils.js');

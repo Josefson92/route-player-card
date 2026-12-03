@@ -7,7 +7,8 @@
 
 A Home Assistant Lovelace card that replays the location history of people and devices
 on an OpenStreetMap map. Pick a time range, see on a timeline who was moving when, and play
-the trips back at the speed you like – several people at once.
+the trips back at the speed you like – several people at once. A live mode shows where
+everybody is right now.
 Think of it as a GPS track player or a Google-Timeline-like playback for your phones,
 vehicles and other trackers, built on the history Home Assistant already records.
 
@@ -28,10 +29,13 @@ vehicles and other trackers, built on the history Home Assistant already records
 
 - **Playback** of any time range kept by the recorder, from real time up to 2 hours per second,
   with optional skipping of the time when nobody moves.
+- **Live mode** – only the map with the current positions, updated as Home Assistant receives them.
 - **Several entities at once** – `device_tracker` or `person`, each in its own color with its
   picture or initial; show or hide them from a drop-down.
 - **Timeline** showing when each entity was moving; click it to jump.
 - **Stops and distance** detected automatically, GPS noise at home is not counted.
+- **Cleaner tracks** – GPS spikes and the zigzags of phones mixing GPS and Wi-Fi positions are
+  filtered out (see [How it works](#how-it-works)).
 - **Live labels** on the markers: current speed while moving, how long it has been standing otherwise,
   and the name of the zone the entity is in.
 - **Smart departure estimate** – when a tracker stays silent during a trip (common for cars),
@@ -39,6 +43,7 @@ vehicles and other trackers, built on the history Home Assistant already records
 - **Readable when crowded** – markers at the same place merge into one bubble with all
   their avatars (like the Home Assistant map), and labels move out of each other's way.
   Click the bubble to spread it into a fan of single markers, click the map to collapse it.
+- **Zones** from Home Assistant drawn on the map, passive zones can be hidden.
 - **Follow mode** keeps all markers in view while playing.
 - **Free map** – OpenStreetMap by default, any other tile server configurable, no API key.
 - **Single file**, no CDN – Leaflet is bundled.
@@ -91,6 +96,7 @@ with its toolbars, so the map keeps its size even in a narrow column.
 | `entities` | *required* | List of `device_tracker` / `person` entities, or objects (see below) |
 | `hours` | `24` | Time range shown when the card opens, hours back from now |
 | `start_at_end` | `false` | After loading, put the playhead at the end of the range, so the map shows the current positions; Play then starts from the beginning |
+| `live` | `false` | Open the card in live mode (current positions in real time); the **History** button switches to playback |
 | `stop_minutes` | `10` | Minimum duration of a stop, minutes |
 | `stop_radius` | `120` | Radius of a stop, metres |
 | `max_accuracy` | `150` | Points with worse `gps_accuracy` (metres) are ignored |
@@ -98,6 +104,7 @@ with its toolbars, so the map keeps its size even in a narrow column.
 | `tile_url` | OpenStreetMap | Tile URL template with `{z}`, `{x}`, `{y}` (and optionally `{s}`) |
 | `tile_attribution` | © OpenStreetMap contributors | Attribution shown on the map: text and `http(s)` links (`<a href>`), other HTML is removed; **required by most tile providers** |
 | `tile_max_zoom` | `19` | Maximum zoom of the tile server |
+| `tile_referrer` | `false` | Send the origin of your Home Assistant as the `Referer` to any tile server, not only to OpenStreetMap. Turn on only for a provider whose API key is restricted to your domain |
 | `dark_tiles` | `true` | Invert the map colors when Home Assistant uses a dark theme |
 
 Entity objects:
@@ -114,10 +121,26 @@ Entity objects:
 - **Avatar button** (top left) – list of entities with live status, distance and stops;
   click a row to show or hide it.
 - **From – to** with shortcuts *Today*, *Yesterday*, *24 h*, *7 days*; **Load** fetches the history.
-- **▶** plays, the **speed** is remembered in the browser; *skip stops* jumps over the time when
-  nobody moves; *follow* keeps the markers in the middle of the map; *routes* (on by default)
-  hides the route lines and stops when turned off, so only the markers move.
+  The **‹ ›** arrows move the range one day back or forward (a longer range by its own length
+  in whole days) and load it.
+- **Switch to live** shows the current positions, **History** returns to the playback.
+- **▶** plays, the **speed** is remembered in the browser.
+- **Options ▾** next to the speed:
+  - *skip stops* jumps over the time when nobody moves;
+  - *follow* keeps the markers in the middle of the map (off by default);
+  - *routes* (on by default) hides the route lines and stops when turned off, so only the markers move;
+  - *zones* and *passive zones* show or hide the zone circles; the passive switch appears only
+    when you have passive zones. Both are remembered in the browser.
 - Click a **stop** (white circle) on the map to jump to it; hover it for its time and duration.
+
+### Live mode
+
+Live mode hides the date range, the timeline and the player and keeps the map, the markers
+and the avatar list. Markers move whenever Home Assistant receives a new position. Labels show
+the zone name, the speed of the last movement, or how long the entity has been standing.
+To know since when, the card loads the last 3 hours of history from Home Assistant when live mode
+starts (and again every few hours); everything else comes from the entity updates the dashboard
+already receives. *Follow* and the zone switches are in the **Options ▾** menu.
 
 ## How it works
 
@@ -125,7 +148,23 @@ Entity objects:
   attributes, because location updates are attribute-only changes. Only what the
   [recorder](https://www.home-assistant.io/integrations/recorder/) keeps can be shown
   (10 days by default, `purge_keep_days`).
-- Points with poor accuracy and jumps faster than ~250 km/h are dropped as GPS errors.
+- Before drawing, the track is cleaned of points that are most likely GPS or Wi-Fi errors:
+  - points with `gps_accuracy` worse than `max_accuracy`;
+  - jumps of more than 1 km faster than ~250 km/h, and of two closer points that would need such
+    a speed, the clearly less accurate one;
+  - **spikes**, where the track jumps at least 40 m away and returns within 2 minutes: up to
+    two points, or up to six when both jumps are faster than ~30 km/h (indoors a phone may flip
+    between its real place and a Wi-Fi position every few seconds);
+  - a single less accurate point that makes the path much longer, or zigzags off a straight walk;
+  - a point that has a twice more accurate point within 90 seconds before and after it (typically
+    Wi-Fi positions between GPS fixes), also while driving;
+  - while standing or walking slowly, points closer to the previous one than twice their accuracy,
+    keeping at least one point per minute.
+
+  These rules can occasionally drop a real point; the route then goes straight between its neighbours.
+  Points that were never recorded cannot be filled in.
+- Everything outside a stop counts as movement, so a walk with frequent updates shows up as
+  one trip on the timeline and in the distance.
 - A **stop** is a group of points within `stop_radius` lasting at least `stop_minutes`.
   If an entity already stood still at the start of the range, the card looks up to 3 days back
   to find when it really arrived.
@@ -133,33 +172,51 @@ Entity objects:
   stood still and left just in time to arrive at ~40 km/h.
 - Speed is computed from distance and time between points (many trackers have no `speed` attribute).
 
-## Map tiles
+## Privacy and map tiles
 
-The default tiles come from the OpenStreetMap Foundation servers, which are free for light use
-under their [Tile Usage Policy](https://operations.osmfoundation.org/policies/tiles/). The card
-sends only the origin of your Home Assistant as the `Referer`, as the policy requires, and does
-not prefetch or cache tiles itself. For heavy use, or if you prefer another style, set `tile_url`
-and `tile_attribution` of another provider.
+- The card runs only in your browser and talks only to your Home Assistant, over the connection
+  the dashboard already uses. Locations, history and your access token are not sent anywhere else.
+  There is no analytics and no update check.
+- **Map tiles** are the only requests to an outside server. As with any online map, including
+  the built-in Home Assistant map (CARTO tiles), the tile server sees the public IP address of your
+  browser and which map tiles it downloads, so roughly which area you look at. The map opens around
+  the home location of Home Assistant and then shows the loaded routes. On its own the card zooms
+  in no closer than level 16; closer tiles are loaded only when you zoom in yourself. *Follow* is
+  off by default.
+- The default tiles come from the OpenStreetMap Foundation servers, which are free for light use
+  under their [Tile Usage Policy](https://operations.osmfoundation.org/policies/tiles/). The policy
+  requires a `Referer`, so these servers get the origin of your Home Assistant, e.g.
+  `https://my-home.example.com` (no path). Other tile servers get no `Referer`, unless you set
+  `tile_referrer: true`. The card does not prefetch or cache tiles itself.
+- Marker pictures are loaded from wherever `entity_picture` (or `picture`) points, usually your
+  Home Assistant, without a `Referer`.
+- Playback speed and the zone switches are remembered in the browser's local storage.
+- To keep even the map area to yourself, run your own raster tile server (for example
+  [TileServer GL](https://github.com/maptiler/tileserver-gl)) and set `tile_url` and
+  `tile_attribution` to it. For heavy use, or if you prefer another style, any other tile
+  provider works the same way.
 
 ## Development
 
 ```sh
 npm install
 npm run build   # → dist/route-player-card.js (single file, Leaflet bundled)
+npm run build:dev  # → dist-dev/, registered as custom:route-player-card-dev to test next to the installed card
 npm run watch   # rebuild on every change
 npm run demo    # → http://localhost:8765/test/demo.html with invented data, no Home Assistant needed
 ```
 
-Demo options: `?lang=cs`, `?dark=1`, `?panel=1`, `?units=mi`.
+Demo options: `?lang=cs`, `?dark=1`, `?panel=1`, `?units=mi`, `?live`.
 
 | File | Purpose |
 |---|---|
 | `src/route-player-card.js` | Entry point, registers the card and the editor |
-| `src/card.js` | The card: UI, map layers, playback |
-| `src/history.js` | Loading history and computing points, stops, trips and distance |
+| `src/card.js` | The card: UI, map layers, playback, live mode |
+| `src/history.js` | Loading history, filtering points, computing stops, trips and distance |
 | `src/layout.js` | Grouping markers at the same place and placing their labels |
 | `src/localize.js` | Translations and locale-aware formatting – add a language here |
 | `src/editor.js` | Visual editor |
+| `src/utils.js` | Small helpers: distances, date ranges, escaping, tile settings |
 | `src/styles.js`, `src/constants.js` | Styles, defaults and tuning values |
 
 ## Support

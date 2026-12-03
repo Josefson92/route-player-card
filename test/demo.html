@@ -2,7 +2,7 @@
 <!--
   Local demo of the card with a fake `hass` object and invented routes.
   No Home Assistant needed. Run `npm run build`, then `npm run demo` and open
-  http://localhost:8765/test/demo.html  (options: ?lang=cs  ?dark=1  ?panel=1  ?units=mi  ?at=17:10  ?width=860)
+  http://localhost:8765/test/demo.html  (options: ?lang=cs  ?dark=1  ?panel=1  ?units=mi  ?at=17:10  ?width=860  ?live)
 -->
 <html lang="en">
 <head>
@@ -37,7 +37,7 @@
 
     await import('../dist/route-player-card.js');
     const card = document.createElement('route-player-card');
-    card.setConfig({ entities: DEMO_ENTITIES, hours: 24, start_at_end: new URLSearchParams(location.search).has('end') });
+    card.setConfig({ entities: DEMO_ENTITIES, hours: 24, start_at_end: q.has('end'), live: q.has('live') });
     if (panel) card.isPanel = true;
     card.hass = createDemoHass({ lang: q.get('lang') || 'en', dark, units: q.get('units') });
     document.getElementById('main').append(card);

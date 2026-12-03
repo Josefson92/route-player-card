@@ -1,3 +1,13 @@
 node_modules/
+# test build for HA (npm run build:dev), never published
+dist-dev/
 # private notes, never publish
 POZNAMKY.md
+# private working notes and drafts (Czech), never publish
+Carbon-audit.md
+route-player-card-viditelnost.md
+prispevky/
+Review-1.2.6.md
+security-review-1-2-6.md
+odlozene-readme-telefony.md
+README.cs.md

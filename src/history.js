@@ -3,7 +3,7 @@
 // Everything here is plain data – no Leaflet, no DOM.
 
 import {
-  ARRIVAL_LOOKBACK, GAP_MIN_SECONDS, GAP_SPEED, MAX_SPEED, MOVE_MERGE_MS, MOVE_MIN_DIST,
+  ARRIVAL_LOOKBACK, GAP_MIN_SECONDS, GAP_SPEED, MAX_SPEED, MOVE_MERGE_MS, SPIKE, THIN,
 } from './constants.js';
 import { distance } from './utils.js';
 
@@ -70,6 +70,153 @@ function cleanPoints(points) {
   return out;
 }
 
+/** GPS accuracy of a point, m; 0 when the tracker does not report it. */
+const accuracyOf = (p) => p.acc ?? 0;
+
+/** Speed needed to get from a to b, m/s (at least 1 s apart, points may share a second). */
+const speedBetween = (a, b) => distance(a, b) / Math.max(1, (b.t - a.t) / 1000);
+
+/** Distance of p from the segment a–c, m (flat approximation, fine for a few hundred m). */
+function offLine(a, p, c) {
+  const k = Math.cos((a.lat * Math.PI) / 180);
+  const cx = (c.lon - a.lon) * k, cy = c.lat - a.lat;
+  const px = (p.lon - a.lon) * k, py = p.lat - a.lat;
+  const len2 = cx * cx + cy * cy;
+  const u = len2 ? Math.max(0, Math.min(1, (px * cx + py * cy) / len2)) : 0;
+  return distance(p, { lat: a.lat + u * cy, lon: a.lon + (u * cx) / k });
+}
+
+/**
+ * Of two consecutive points further than SPIKE.minDist apart that would need more than
+ * MAX_SPEED to connect, drops the one at least SPIKE.noiseRatio × less accurate. Catches a
+ * Wi-Fi position seconds before or after a GPS fix even when the points around are too
+ * sparse for spikeLength(). Points of similar accuracy stay: a phone may deliver a batch
+ * of good fixes that HA stamps with nearly the same time. The first point may be clamped
+ * to the range start, so its time says nothing about speed and it is never compared.
+ */
+function removeImpossibleJumps(points) {
+  const muchWorse = (p, than) => accuracyOf(p) > 0 && accuracyOf(p) >= SPIKE.noiseRatio * accuracyOf(than);
+  const out = [];
+  for (const p of points) {
+    const prev = out[out.length - 1];
+    if (out.length > 1 && distance(prev, p) > SPIKE.minDist && speedBetween(prev, p) > MAX_SPEED) {
+      if (muchWorse(p, prev)) continue;
+      if (muchWorse(prev, p)) { out[out.length - 1] = p; continue; }
+    }
+    out.push(p);
+  }
+  return out;
+}
+
+/**
+ * Drops points that sit between much more accurate ones close in time: while the phone
+ * sends GPS fixes every few seconds, Wi-Fi and cell positions slipped in between add
+ * nothing but zigzag. A point goes when within SPIKE.denseMs before and after it there is
+ * a point at least SPIKE.denseRatio × more accurate. With sparse points (no GPS mode)
+ * nothing changes; points without a reported accuracy are never judged.
+ */
+function removeInaccurateBetween(points) {
+  const better = (q, p) => accuracyOf(q) > 0 && accuracyOf(q) * SPIKE.denseRatio <= accuracyOf(p);
+  const hasBetter = (p, i, step) => {
+    for (let j = i + step; j >= 0 && j < points.length; j += step) {
+      const q = points[j];
+      if (Math.abs(q.t - p.t) > SPIKE.denseMs) return false;
+      if (better(q, p)) return true;
+    }
+    return false;
+  };
+  return points.filter((p, i) => !(accuracyOf(p) > 0 && hasBetter(p, i, -1) && hasBetter(p, i, 1)));
+}
+
+/**
+ * Length of a GPS spike starting at points[i] right after the good point `a`
+ * (0 = no spike). See SPIKE for the rules.
+ */
+function spikeLength(a, points, i) {
+  for (let k = 1; k <= SPIKE.maxPoints; k++) {
+    const c = points[i + k];
+    if (!c || c.t - a.t > SPIKE.maxMs) return 0;
+    const spike = points.slice(i, i + k);
+    const first = spike[0], last = spike[k - 1];
+    const worse = spike.every((b) => accuracyOf(b) > Math.max(accuracyOf(a), accuracyOf(c)));
+    // Noise; unless `c` is reached only by a jump: then `c` may be a teleport, and judging it
+    // needs `first` as its neighbour.
+    if (k === 1 && worse
+      && accuracyOf(first) >= SPIKE.noiseRatio * Math.max(accuracyOf(a), accuracyOf(c))
+      && offLine(a, first, c) <= accuracyOf(first) && speedBetween(first, c) <= SPIKE.jumpSpeed) return 1;
+    const away = Math.min(...spike.map((b) => Math.min(distance(a, b), distance(b, c))));
+    if (away < SPIKE.minDist) continue;
+    const back = distance(a, c);
+    const returns = back < away * SPIKE.returnRatio;
+    // `c` itself may be the bad point (e.g. lagging behind a car): then the next point
+    // continues from the spike, not from `c`. Without a next point decide by accuracy.
+    const d = points[i + k + 1];
+    const confirmed = d ? distance(c, d) < distance(last, d) : worse;
+    const cLagging = !confirmed && accuracyOf(c) > Math.max(...spike.map(accuracyOf));
+    const teleport = speedBetween(a, first) > SPIKE.jumpSpeed && speedBetween(last, c) > SPIKE.jumpSpeed
+      && spike.every((b) => distance(b, first) < away / 2); // spike points stay together
+    // A teleport is judged against noisy neighbours too (a Wi-Fi point beside a GPS one):
+    // the return only has to land within their reported accuracy.
+    const backWithin = Math.max(0, back - Math.max(accuracyOf(a), accuracyOf(c)));
+    if ((returns || backWithin < away * SPIKE.returnRatio) && teleport && !cLagging) return k;
+    if (k > SPIKE.maxReturn) continue;
+    // Two points in a row could be a real detour; drop them only when they are less accurate.
+    if (returns && confirmed && (k === 1 || worse)) return k;
+    if (k === 1 && worse && distance(a, first) + distance(first, c) > back * SPIKE.detour) return 1;
+  }
+  return 0;
+}
+
+/** One left-to-right pass of removeSpikes(). */
+function removeSpikesOnce(points) {
+  const out = [];
+  for (let i = 0; i < points.length; i++) {
+    const cut = out.length ? spikeLength(out[out.length - 1], points, i) : 0;
+    if (cut) i += cut - 1;
+    else out.push(points[i]);
+  }
+  return out;
+}
+
+/**
+ * Removes GPS spikes (points that jump away and immediately back). Repeats a few passes:
+ * when a phone flips between two places, each pass leaves fewer flips to resolve.
+ */
+function removeSpikes(points) {
+  let out = points;
+  for (let pass = 0; pass < 5; pass++) {
+    const next = removeSpikesOnce(out);
+    if (next.length === out.length) break;
+    out = next;
+  }
+  return out;
+}
+
+/** Points closer than this cannot be told from GPS jitter, m (see THIN). */
+export function jitterBetween(a, b) {
+  return THIN.factor * Math.max(accuracyOf(a) || THIN.unknownAcc, accuracyOf(b) || THIN.unknownAcc);
+}
+
+/**
+ * Skips points that moved less than GPS jitter since the last kept point (see THIN).
+ * Of two such points delivered within THIN.batchMs the more accurate one stays (a phone may
+ * send a Wi-Fi and a GPS fix milliseconds apart); later points never replace a kept one, so
+ * the times of stops hold. The first point is never replaced (its time may be clamped to
+ * the range start) and the last point always stays, so the track ends where the entity is.
+ */
+function thinSlow(points) {
+  const out = [];
+  points.forEach((p, i) => {
+    const prev = out[out.length - 1];
+    const skip = prev && i < points.length - 1
+      && p.t - prev.t < THIN.maxMs && distance(prev, p) < jitterBetween(prev, p);
+    if (!skip) out.push(p);
+    else if (out.length > 1 && p.t - prev.t < THIN.batchMs
+      && accuracyOf(prev) > 0 && accuracyOf(p) < accuracyOf(prev)) out[out.length - 1] = p;
+  });
+  return out;
+}
+
 /**
  * Segments between consecutive points. When the tracker was silent for a long time,
  * the entity most likely stood still and then drove: the departure `dep` is estimated
@@ -83,7 +230,7 @@ function buildSegments(points) {
     const dt = (b.t - a.t) / 1000;
     const travel = dist / GAP_SPEED;
     const dep = dt > GAP_MIN_SECONDS && dt > travel * 2 ? b.t - travel * 1000 : a.t;
-    segs.push({ dist, dep, move: dist > MOVE_MIN_DIST });
+    segs.push({ dist, dep, move: true });
   }
   return segs;
 }
@@ -117,7 +264,8 @@ function findStops(points, segs, rangeEnd, radius, minMinutes) {
 
 /**
  * Movement intervals [start, end] for the timeline and the travelled distance.
- * GPS noise inside a single stop is not counted.
+ * Every segment outside a stop is movement, even a short one (walking with frequent
+ * updates moves only a few metres between points); GPS noise inside a stop is not counted.
  */
 function findMoves(points, segs) {
   const moves = [];
@@ -135,15 +283,59 @@ function findMoves(points, segs) {
 }
 
 /**
- * Builds a track from history rows of one entity within range [from, to] (ms).
+ * Filtered points of one entity from history rows, times clamped to `from` (ms).
+ * This is the costly part of buildTrack(); live mode keeps the result while no rows come.
+ */
+export function trackPoints(rows, from, cfg) {
+  const raw = cleanPoints(rowsToPoints(rows, cfg.max_accuracy, from));
+  return thinSlow(removeInaccurateBetween(removeSpikes(removeImpossibleJumps(raw))));
+}
+
+/**
+ * Segments, stops and movement of points from trackPoints() in a range ending at `to` (ms).
+ * May run again on the same points with a later `to` (a stop at the end grows with time).
  * Returns { pts, segs, stops, moves, meters }.
  */
-export function buildTrack(rows, [from, to], cfg) {
-  const pts = cleanPoints(rowsToPoints(rows, cfg.max_accuracy, from));
+export function analyseTrack(pts, to, cfg) {
+  pts.forEach((p) => { p.stop = undefined; }); // stop indices of a previous run
   const segs = buildSegments(pts);
   const stops = findStops(pts, segs, to, cfg.stop_radius, cfg.stop_minutes);
   const { moves, meters } = findMoves(pts, segs);
   return { pts, segs, stops, moves, meters };
+}
+
+/** Builds a track from history rows of one entity within range [from, to] (ms). */
+export function buildTrack(rows, [from, to], cfg) {
+  return analyseTrack(trackPoints(rows, from, cfg), to, cfg);
+}
+
+/**
+ * Speed on segment `seg` that ends at point `b`, m/s; 0 inside a stop. After a long silence
+ * the departure is estimated (see buildSegments), so is this speed.
+ */
+export function segmentSpeed(seg, b) {
+  const dt = (b.t - seg.dep) / 1000;
+  return seg.move && dt > 0 ? seg.dist / dt : 0;
+}
+
+/**
+ * Current speed at the end of a track in live mode, m/s; 0 when standing or when the newest
+ * point is older than `maxAgeMs` at time `t`. Only measured movement counts: a segment longer
+ * than GPS jitter, not one after a long silence. The newest point is never thinned, so a short
+ * last segment is covered by the one before it when that ended less than THIN.maxMs earlier
+ * (walking); otherwise it is jitter of a standing entity.
+ */
+export function liveSpeed({ pts, segs }, t, maxAgeMs) {
+  const n = pts.length;
+  if (n < 2 || t - pts[n - 1].t > maxAgeMs) return 0;
+  const measured = (k) => segs[k].move && segs[k].dep === pts[k].t
+    && segs[k].dist >= jitterBetween(pts[k], pts[k + 1]);
+  let k = n - 2;
+  if (!measured(k)) {
+    k = n - 3;
+    if (k < 0 || pts[n - 1].t - pts[n - 2].t >= THIN.maxMs || !measured(k)) return 0;
+  }
+  return segmentSpeed(segs[k], pts[k + 1]);
 }
 
 /**

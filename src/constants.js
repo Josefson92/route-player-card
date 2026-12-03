@@ -3,8 +3,11 @@
 
 // Injected by build.mjs from package.json.
 export const CARD_VERSION = __CARD_VERSION__;
-export const CARD_TYPE = 'route-player-card';
-export const EDITOR_TYPE = 'route-player-card-editor';
+// `npm run build:dev` registers the card under a different name, so a test build can run
+// next to the version installed from HACS.
+const DEV_SUFFIX = __CARD_DEV__ ? '-dev' : '';
+export const CARD_TYPE = `route-player-card${DEV_SUFFIX}`;
+export const EDITOR_TYPE = `route-player-card-editor${DEV_SUFFIX}`;
 export const REPO_URL = 'https://github.com/Josefson92/route-player-card';
 
 /** Colors assigned to entities that have no `color` set. */
@@ -14,6 +17,8 @@ export const DEFAULT_COLORS = ['#2f7de1', '#e0457b', '#f08c00', '#12a594', '#8e5
 export const SPEEDS = [1, 5, 10, 20, 30, 60, 120, 300, 900, 1800, 3600, 7200];
 export const DEFAULT_SPEED = 300;
 export const SPEED_STORAGE_KEY = 'route-player-card-speed';
+/** Zone switches remembered per browser: { zones: bool, passive: bool }. */
+export const ZONES_STORAGE_KEY = 'route-player-card-zones';
 
 /**
  * Map height outside a panel view. The card itself grows with its toolbars,
@@ -32,12 +37,14 @@ export const DEFAULT_TILE_ATTRIBUTION =
 export const DEFAULT_CONFIG = {
   hours: 24,            // default time range when the card opens
   start_at_end: false,  // after loading, put the playhead at the end (latest positions)
+  live: false,          // open in live mode (current positions in real time)
   max_accuracy: 150,    // m – points with worse gps_accuracy are dropped
   stop_minutes: 10,     // a stop lasts at least this long …
   stop_radius: 120,     // … within this radius, m
   tile_url: DEFAULT_TILE_URL,
   tile_attribution: DEFAULT_TILE_ATTRIBUTION,
   tile_max_zoom: 19,
+  tile_referrer: false, // send the HA origin as Referer to any tile server, not only OSM
   dark_tiles: true,     // invert map tiles when HA uses a dark theme
 };
 
@@ -56,8 +63,35 @@ export const NUMBER_LIMITS = {
 
 /** Assumed speed when a tracker stayed silent during a trip, m/s (~40 km/h). */
 export const GAP_SPEED = 11;
-/** Shorter moves are GPS noise, m. */
-export const MOVE_MIN_DIST = 50;
+/**
+ * GPS spikes, typically a phone mixing GPS and Wi-Fi positions (see spikeLength):
+ * - return: up to `maxReturn` points jump at least `minDist` m away and within `maxMs`
+ *   the track returns closer than `returnRatio` × that jump to where it was;
+ * - teleport: like return, but up to `maxPoints` points, when both the jump away and
+ *   the jump back are faster than `jumpSpeed` m/s (indoors a phone may flip between
+ *   its real place and a Wi-Fi position ~200 m off every few seconds);
+ * - detour: a single point with worse accuracy than both neighbours that makes the path
+ *   `detour` × longer;
+ * - noise: a single point `noiseRatio` × less accurate than both neighbours that lies
+ *   within its own accuracy of the line between them (zigzags when walking);
+ * - impossible jump: of two consecutive points more than `minDist` m apart that would
+ *   need more than MAX_SPEED, the one `noiseRatio` × less accurate (removeImpossibleJumps);
+ * - inaccurate between: a point with a `denseRatio` × more accurate point within
+ *   `denseMs` before and after it (Wi-Fi positions between GPS fixes, removeInaccurateBetween).
+ * Points of fast travel are hundreds of metres apart and never return like that.
+ */
+export const SPIKE = {
+  maxReturn: 2, maxPoints: 6, maxMs: 120e3, minDist: 40, returnRatio: 0.25,
+  jumpSpeed: 8, detour: 1.6, noiseRatio: 1.5, denseMs: 90e3, denseRatio: 2,
+};
+/**
+ * Thinning of slow movement: a point closer to the last kept one than `factor` × the worse
+ * of their accuracies cannot be told from GPS jitter and is skipped (standing or dawdling
+ * draws a tangle otherwise). At least one point per `maxMs` stays, so stops and times hold.
+ * Of two such points delivered within `batchMs`, the more accurate one stays.
+ * Points without a reported accuracy (many GPS trackers) count as `unknownAcc` m.
+ */
+export const THIN = { factor: 2, maxMs: 60e3, batchMs: 2e3, unknownAcc: 10 };
 /** Faster jumps are GPS errors, m/s (~250 km/h). */
 export const MAX_SPEED = 70;
 /** A silent gap longer than this is treated as "stood still, then drove", s. */
@@ -96,5 +130,14 @@ export const TOOLTIP_OFFSETS = {
   right: [PIN.box / 2, -(PIN_BOX_BOTTOM + PIN.box / 2)],
   left: [-PIN.box / 2, -(PIN_BOX_BOTTOM + PIN.box / 2)],
 };
+/**
+ * Live mode: history of the last `historyH` hours is loaded once (for "stopped X"), then
+ * new positions come from the entity states HA pushes to the card. The window is loaded
+ * again once it is older than `maxWindowH` (keeps the tracks rebuilt on every update short).
+ * A failed load is retried after `retryMs`. Labels refresh every `tickMs`. While the last
+ * segment was movement (longer than GPS jitter) and is younger than `movingMs`, the label
+ * shows its speed.
+ */
+export const LIVE = { historyH: 3, maxWindowH: 6, tickMs: 60e3, movingMs: 180e3, retryMs: 30e3 };
 /** Zoom the map goes to when an entity is selected (unless already closer). */
 export const SELECT_ZOOM = 16;

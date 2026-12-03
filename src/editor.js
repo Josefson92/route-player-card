@@ -9,6 +9,7 @@ const schema = (t) => [
   { name: 'entities', selector: { entity: { multiple: true, filter: { domain: ['device_tracker', 'person'] } } } },
   { name: 'hours', selector: { number: { min: 1, max: 744, mode: 'box', unit_of_measurement: 'h' } } },
   { name: 'start_at_end', selector: { boolean: {} } },
+  { name: 'live', selector: { boolean: {} } },
   {
     name: '',
     type: 'expandable',
@@ -20,12 +21,16 @@ const schema = (t) => [
       { name: 'max_accuracy', selector: { number: { min: 10, max: 5000, mode: 'box', unit_of_measurement: 'm' } } },
       { name: 'tile_url', selector: { text: {} } },
       { name: 'tile_attribution', selector: { text: {} } },
+      { name: 'tile_referrer', selector: { boolean: {} } },
       { name: 'dark_tiles', selector: { boolean: {} } },
     ],
   },
 ];
 
-const FORM_FIELDS = ['hours', 'start_at_end', 'stop_minutes', 'stop_radius', 'max_accuracy', 'tile_url', 'tile_attribution', 'dark_tiles'];
+/** Fields with a helper text below them (`editor_<name>_helper`). */
+const HELPERS = ['tile_url', 'tile_referrer'];
+
+const FORM_FIELDS = ['hours', 'start_at_end', 'live', 'stop_minutes', 'stop_radius', 'max_accuracy', 'tile_url', 'tile_attribution', 'tile_referrer', 'dark_tiles'];
 
 export class RoutePlayerCardEditor extends HTMLElement {
   setConfig(config) {
@@ -54,7 +59,7 @@ export class RoutePlayerCardEditor extends HTMLElement {
     this._form = document.createElement('ha-form');
     this._form.schema = schema(t);
     this._form.computeLabel = (s) => t(`editor_${s.name}`);
-    this._form.computeHelper = (s) => (s.name === 'tile_url' ? t('editor_tile_url_helper') : undefined);
+    this._form.computeHelper = (s) => (HELPERS.includes(s.name) ? t(`editor_${s.name}_helper`) : undefined);
     this._form.addEventListener('value-changed', (ev) => this._changed(ev.detail.value));
     const note = document.createElement('p');
     note.style.cssText = 'font-size:12px;color:var(--secondary-text-color);margin:8px 0 0';

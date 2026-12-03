@@ -3,6 +3,9 @@
 
 import leafletCss from 'leaflet/dist/leaflet.css';
 
+/** Calendar icon (Material Design "calendar") as a CSS mask. */
+const CALENDAR_MASK = `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M19 19H5V8h14m-3-7v2H8V1H6v2H5c-1.11 0-2 .89-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2h-1V1'/%3E%3C/svg%3E")`;
+
 const cardCss = `
   :host { display: block; }
   .wrap {
@@ -16,6 +19,7 @@ const cardCss = `
 
   /* toolbar: entity picker and time range */
   .toolbar {
+    container-type: inline-size;
     display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center;
     padding: 8px 12px; border-bottom: 1px solid var(--divider-color);
   }
@@ -24,7 +28,7 @@ const cardCss = `
   .entbtn .arr { font-size: 10px; color: var(--secondary-text-color); }
   .stack { display: flex; }
   .stack .av {
-    width: 26px; height: 26px; margin-left: -8px; border-radius: 50%; background: var(--c); color: #fff;
+    width: 26px; height: 26px; margin-left: -8px; border-radius: 50%; background-color: var(--c); color: #fff;
     display: flex; align-items: center; justify-content: center; font-weight: 600; font-size: 12px;
     overflow: hidden; flex: none; box-sizing: border-box; border: 2px solid var(--card-background-color, #fff);
   }
@@ -47,7 +51,7 @@ const cardCss = `
   }
   .chip.off { opacity: .4; border-style: dashed; }
   .chip .av {
-    width: 28px; height: 28px; border-radius: 50%; background: var(--c); color: #fff; display: flex;
+    width: 28px; height: 28px; border-radius: 50%; background-color: var(--c); color: #fff; display: flex;
     align-items: center; justify-content: center; font-weight: 600; font-size: 13px; overflow: hidden; flex: none;
   }
   .chip .av img { width: 100%; height: 100%; object-fit: cover; }
@@ -56,10 +60,54 @@ const cardCss = `
   .chip .t1 { font-size: 13px; font-weight: 500; white-space: nowrap; }
   .chip .t1 .live { font-weight: 400; color: var(--secondary-text-color); margin-left: 6px; }
   .chip .t2 { font-size: 11px; color: var(--secondary-text-color); white-space: nowrap; }
-  .range { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  /* Dates and quick buttons are two blocks: on a narrow screen the buttons get a row of their own. */
+  .range, .dates, .quick { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .range { gap: 6px 12px; }
+  button.b.step { padding: 3px 9px; font-size: 18px; line-height: 1; }
+  /* Narrow card: the two dates stacked and equally wide, the arrows beside them. */
+  @container (max-width: 520px) {
+    .dates { display: grid; grid-template-columns: auto 1fr auto; gap: 6px; width: 100%; }
+    .dates .step { grid-row: 1 / 3; align-self: stretch; }
+    .dates .dash { display: none; }
+    .dates input { grid-column: 2; min-width: 0; box-sizing: border-box; width: 100%; }
+    .dates #from { grid-row: 1; }
+    .dates #to { grid-row: 2; }
+    .dates .step[data-step="1"] { grid-column: 3; grid-row: 1 / 3; }
+    .range { order: 1; } /* the Live button stays on the first row, next to the entity picker */
+  }
+  /* Live button: names the mode it switches to. In live mode a red badge shows the current
+     mode, and only the map, the markers and the options stay. */
+  .livebtn { margin-left: auto; font-weight: 500; padding: 5px 14px; border-radius: 16px; border-width: 2px; }
+  .livebtn > span { display: flex; align-items: center; gap: 7px; }
+  .livebtn svg { width: 18px; height: 18px; margin: -2px 0; fill: currentColor; }
+  :host(:not([rp-live])) .livebtn { border-color: #e53935; }
+  :host(:not([rp-live])) .livebtn:hover { background: rgba(229, 57, 53, .12); }
+  :host([rp-live]) .livebtn { background: var(--primary-color); color: var(--text-primary-color, #fff); border-color: var(--primary-color); }
+  :host([rp-live]) .livebtn:hover { filter: brightness(1.1); }
+  :host([rp-live]) .livebtn .tolive, :host(:not([rp-live])) .livebtn .tohist, :host(:not([rp-live])) .livebadge { display: none; }
+  .livebtn .dot { width: 10px; height: 10px; border-radius: 50%; background-color: #e53935; flex: none; }
+  .livebadge {
+    margin-left: auto; display: flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 6px;
+    background: #e53935; color: #fff; font-size: 12px; font-weight: 700; letter-spacing: .06em;
+  }
+  .livebadge .dot { width: 8px; height: 8px; border-radius: 50%; background-color: #fff; }
+  :host([rp-live]) .livebtn { margin-left: 0; }
+  @media (prefers-reduced-motion: no-preference) {
+    .livebadge .dot { animation: rp-pulse 2s ease-in-out infinite; }
+  }
+  @keyframes rp-pulse { 50% { opacity: .3; } }
+  :host([rp-live]) .range, :host([rp-live]) #play, :host([rp-live]) .timeline, :host([rp-live]) #speed,
+  :host([rp-live]) .histonly { display: none; }
+  :host([rp-live]) .opts { margin-left: auto; }
   input[type=datetime-local], select {
     font: inherit; font-size: 13px; padding: 4px 6px; border-radius: 6px; border: 1px solid var(--divider-color);
     background: var(--card-background-color); color: inherit; color-scheme: light dark;
+  }
+  /* Chrome draws the calendar icon black or white by the OS theme, not the HA theme:
+     redraw it in the text colour (inline SVG mask, nothing is downloaded). */
+  input[type=datetime-local]::-webkit-calendar-picker-indicator {
+    background: none; background-color: currentColor; cursor: pointer; width: 16px; height: 16px; padding: 0;
+    -webkit-mask: ${CALENDAR_MASK} center / contain no-repeat; mask: ${CALENDAR_MASK} center / contain no-repeat;
   }
   button.b {
     font: inherit; font-size: 13px; padding: 5px 10px; border-radius: 6px; border: 1px solid var(--divider-color);
@@ -82,7 +130,7 @@ const cardCss = `
   .rp-pin .head { position: absolute; left: 0; top: 0; width: 36px; height: 42px; transform-origin: 50% 100%; transition: transform .15s; }
   .rp-pin .box {
     width: 36px; height: 36px; box-sizing: border-box; border: 3px solid var(--c); border-radius: 10px;
-    background: var(--c); overflow: hidden; box-shadow: 0 1px 5px rgba(0, 0, 0, .45);
+    background-color: var(--c); overflow: hidden; box-shadow: 0 1px 5px rgba(0, 0, 0, .45);
     display: flex; align-items: center; justify-content: center; color: #fff; font: 600 13px sans-serif;
   }
   .rp-pin .box img { width: 100%; height: 100%; object-fit: cover; border-radius: 7px; }
@@ -92,7 +140,7 @@ const cardCss = `
   }
   .rp-pin .dot {
     position: absolute; left: 14px; top: 42px; width: 8px; height: 8px; border-radius: 50%;
-    background: var(--c); box-shadow: 0 0 0 2px #fff, 0 1px 3px rgba(0, 0, 0, .5);
+    background-color: var(--c); box-shadow: 0 0 0 2px #fff, 0 1px 3px rgba(0, 0, 0, .5);
   }
   .rp-sel .rp-pin .head { transform: scale(1.3); }
   .leaflet-tooltip.rp-tag { padding: 1px 6px; font-size: 11px; font-weight: 600; border-radius: 8px; }
@@ -107,7 +155,7 @@ const cardCss = `
     border: 7px solid transparent; border-bottom: 0; border-top-color: rgba(28, 28, 28, .92);
   }
   .rp-group .av {
-    width: 32px; height: 32px; border-radius: 50%; background: var(--c); overflow: hidden; flex: none;
+    width: 32px; height: 32px; border-radius: 50%; background-color: var(--c); overflow: hidden; flex: none;
     display: flex; align-items: center; justify-content: center; color: #fff; font: 600 13px sans-serif;
     box-sizing: border-box; border: 2px solid var(--c);
   }
@@ -140,7 +188,11 @@ const cardCss = `
   }
   #slider { width: 100%; margin: 0; accent-color: var(--primary-color); }
   .now { font-variant-numeric: tabular-nums; font-weight: 500; min-width: 120px; }
+  .opts { position: relative; }
+  .pop.up { top: auto; bottom: calc(100% + 6px); left: auto; right: 0; min-width: 0; padding: 10px 12px; gap: 10px; }
   label { font-size: 13px; display: flex; align-items: center; gap: 4px; cursor: pointer; white-space: nowrap; }
+  label[hidden] { display: none; }
+  label:has(input:disabled) { opacity: .5; cursor: default; }
 `;
 
 export const styles = leafletCss + cardCss;

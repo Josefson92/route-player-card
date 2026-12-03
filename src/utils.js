@@ -84,3 +84,45 @@ export function sanitizeAttribution(value) {
   const doc = new DOMParser().parseFromString(String(value), 'text/html');
   return attributionFromNodes(doc.body.childNodes);
 }
+
+const DAY_MS = 86400e3;
+
+/**
+ * Range moved one step back (step -1) or forward (+1) by its own length in whole days
+ * (at least one), keeping the wall-clock times across DST changes. A range starting at
+ * midnight is treated as whole days, so "today so far" steps back to all of yesterday.
+ * The end never goes past `now`; returns null when the whole range would be in the future.
+ */
+export function shiftRange(from, to, step, now) {
+  const midnight = from.getHours() === 0 && from.getMinutes() === 0;
+  const length = (to - from) / DAY_MS;
+  // 1/24 day of tolerance: a day with a DST change has 23 or 25 hours.
+  const days = Math.max(1, midnight ? Math.ceil(length - 1 / 24) : Math.round(length));
+  const start = new Date(from);
+  start.setDate(start.getDate() + step * days);
+  if (start >= now) return null;
+  let end = new Date(midnight ? start : to);
+  end.setDate(end.getDate() + (midnight ? days : step * days));
+  if (end > now) end = new Date(now);
+  return [start, end];
+}
+
+const OSM_TILE_HOST = 'tile.openstreetmap.org';
+
+/**
+ * Referrer policy for tile requests. HA pages use no-referrer, but the OSM tile servers
+ * block requests without a Referer (403), so only they get the origin of the HA page;
+ * any other tile server gets nothing, unless `always` (option tile_referrer: providers
+ * with an API key restricted to a domain check the Referer too).
+ */
+export function tileReferrerPolicy(tileUrl, always = false) {
+  if (always === true) return 'strict-origin-when-cross-origin';
+  let host;
+  try {
+    // Placeholders like {s} or {z} are not valid in a URL; any letter stands in for them.
+    host = new URL(String(tileUrl).replace(/\{[^}]*\}/g, 'a')).hostname;
+  } catch {
+    return 'no-referrer';
+  }
+  return host === OSM_TILE_HOST || host.endsWith(`.${OSM_TILE_HOST}`) ? 'strict-origin-when-cross-origin' : 'no-referrer';
+}

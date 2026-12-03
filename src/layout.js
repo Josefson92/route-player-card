@@ -63,6 +63,23 @@ const centroid = (L, points, idxs) => idxs.reduce((acc, i) => acc.add(points[i])
 
 const overlaps = (a, b) => a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1];
 
+/** Whether the segment from point a to point b crosses the box r (Liang–Barsky clipping). */
+function crosses(r, a, b) {
+  const dx = b.x - a.x, dy = b.y - a.y;
+  let t0 = 0, t1 = 1;
+  for (const [p, q] of [[-dx, a.x - r[0]], [dx, r[2] - a.x], [-dy, a.y - r[1]], [dy, r[3] - a.y]]) {
+    if (p === 0) {
+      if (q < 0) return false; // parallel to this edge and outside
+    } else {
+      const t = q / p;
+      if (p < 0) t0 = Math.max(t0, t);
+      else t1 = Math.min(t1, t);
+      if (t0 > t1) return false;
+    }
+  }
+  return true;
+}
+
 /**
  * Spreads the members of a clicked group in a fan above its centre. Members are ordered
  * left to right by their real positions, so the lines to them never cross and come in
@@ -158,7 +175,9 @@ export function layoutMarkers(L, map, items, groups) {
   });
   singles.forEach((i) => setGrouped(items[i].e, false));
 
-  // Labels of single markers are placed greedily.
+  // Labels of single markers are placed greedily; they must not hide the lines of a
+  // spread group, or it would not be clear where a marker really is.
+  const leaders = singles.filter((i) => !pos[i].equals(real[i])).map((i) => [pos[i], real[i]]);
   const placed = [];
   for (const i of singles) {
     const e = items[i].e, p = pos[i];
@@ -169,10 +188,13 @@ export function layoutMarkers(L, map, items, groups) {
       const r = labelRect(p, dir, width, height);
       return !obstacles.some((b) => overlaps(r, b))
         && !singles.some((k) => k !== i && overlaps(r, markerBox(pos[k])))
-        && !placed.some((b) => overlaps(r, b));
+        && !placed.some((b) => overlaps(r, b))
+        && !leaders.some(([a, b]) => crosses(r, a, b));
     };
     // Keep the current direction while it is free, so labels do not jump during playback.
-    const dir = [e.dir, ...DIRECTIONS].find(isFree) || 'bottom';
+    // With no free side, at least keep the marker's own line visible.
+    const clearOfOwnLine = (d) => pos[i].equals(real[i]) || !crosses(labelRect(p, d, width, height), p, real[i]);
+    const dir = [e.dir, ...DIRECTIONS].find(isFree) || DIRECTIONS.find(clearOfOwnLine) || 'bottom';
     placed.push(labelRect(p, dir, width, height));
     if (dir !== e.dir) {
       e.dir = dir;
