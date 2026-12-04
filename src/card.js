@@ -44,7 +44,7 @@ function safeColor(value, fallback) {
   return typeof value === 'string' && window.CSS && CSS.supports('color', value) ? value : fallback;
 }
 
-const EMPTY_TRACK = { pts: [], segs: [], stops: [], moves: [], meters: 0 };
+const EMPTY_TRACK = { pts: [], path: [], segs: [], stops: [], moves: [], meters: 0 };
 
 /** Material Design "history" icon (the Live button in live mode). */
 const HISTORY_ICON = 'M13.5 8H12v5l4.28 2.54.72-1.21-3.5-2.08V8M13 3a9 9 0 0 0-9 9H1l3.96 4.03L9 12H6a7 7 0 0 1 7-7 7 7 0 0 1 7 7 7 7 0 0 1-7 7c-1.93 0-3.68-.79-4.94-2.06l-1.42 1.42A8.9 8.9 0 0 0 13 21a9 9 0 0 0 9-9 9 9 0 0 0-9-9';
@@ -760,7 +760,7 @@ export class RoutePlayerCard extends HTMLElement {
       e.track = null;
       e.leader = null;
       if (!e.pts.length) return;
-      const latLngs = e.pts.map((p) => [p.lat, p.lon]);
+      const latLngs = e.path.map((p) => [p.lat, p.lon]);
       // Route lines and stops live in their own group, so the routes switch can hide them.
       e.track = L.layerGroup();
       L.polyline(latLngs, { color: e.color, weight: 3, opacity: 0.25 }).addTo(e.track); // whole route
@@ -919,7 +919,7 @@ export class RoutePlayerCard extends HTMLElement {
   /** Fits the visible routes, or in live mode the current positions. */
   _fitBounds() {
     const pts = this._ents.filter((e) => e.visible && e.pts.length)
-      .flatMap((e) => (this._live ? e.pts.slice(-1) : e.pts).map((p) => [p.lat, p.lon]));
+      .flatMap((e) => (this._live ? e.path.slice(-1) : e.path).map((p) => [p.lat, p.lon]));
     if (pts.length) this._map.fitBounds(L.latLngBounds(pts).pad(0.1), { maxZoom: 16 });
   }
 
@@ -979,9 +979,12 @@ export class RoutePlayerCard extends HTMLElement {
     if (this._$) this._$('play').textContent = '▶';
   }
 
-  /** Interpolated position of an entity at time t: { lat, lon, i (segment index), speed m/s, acc m }. */
+  /**
+   * Interpolated position of an entity at time t: { lat, lon, i (segment index), speed m/s, acc m }.
+   * Follows the drawn path, so inside a stop the marker stands at the stop.
+   */
   _positionAt(e, t) {
-    const p = e.pts, n = p.length;
+    const p = e.path, n = p.length;
     if (!n) return null;
     if (t <= p[0].t) return { lat: p[0].lat, lon: p[0].lon, i: 0, speed: 0, acc: p[0].acc };
     if (t >= p[n - 1].t) return { lat: p[n - 1].lat, lon: p[n - 1].lon, i: n - 1, speed: 0, acc: p[n - 1].acc };
@@ -1030,7 +1033,7 @@ export class RoutePlayerCard extends HTMLElement {
       e.marker.setLatLng(ll);
       // Travelled part of the route: rebuild only when a new point has been passed.
       if (pos.i !== e.doneIdx) {
-        e.doneLL = e.pts.slice(0, pos.i + 1).map((p) => [p.lat, p.lon]);
+        e.doneLL = e.path.slice(0, pos.i + 1).map((p) => [p.lat, p.lon]);
         e.doneLL.push(ll);
         e.doneIdx = pos.i;
       } else {

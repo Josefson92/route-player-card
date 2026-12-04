@@ -77,12 +77,16 @@ export const GAP_SPEED = 11;
  * - impossible jump: of two consecutive points more than `minDist` m apart that would
  *   need more than MAX_SPEED, the one `noiseRatio` × less accurate (removeImpossibleJumps);
  * - inaccurate between: a point with a `denseRatio` × more accurate point within
- *   `denseMs` before and after it (Wi-Fi positions between GPS fixes, removeInaccurateBetween).
+ *   `denseMs` before and after it (Wi-Fi positions between GPS fixes, removeInaccurateBetween);
+ * - fast detour: a single point reached at least `paceRatio` × faster than the movement
+ *   just before and after it (and at least `paceMinSpeed` m/s) that makes the path `detour` ×
+ *   longer, e.g. a phone repeating a position from a minute ago (removeFastDetours).
  * Points of fast travel are hundreds of metres apart and never return like that.
  */
 export const SPIKE = {
   maxReturn: 2, maxPoints: 6, maxMs: 120e3, minDist: 40, returnRatio: 0.25,
   jumpSpeed: 8, detour: 1.6, noiseRatio: 1.5, denseMs: 90e3, denseRatio: 2,
+  paceRatio: 3, paceMinSpeed: 3,
 };
 /**
  * Thinning of slow movement: a point closer to the last kept one than `factor` × the worse
@@ -92,6 +96,13 @@ export const SPIKE = {
  * Points without a reported accuracy (many GPS trackers) count as `unknownAcc` m.
  */
 export const THIN = { factor: 2, maxMs: 60e3, batchMs: 2e3, unknownAcc: 10 };
+/**
+ * Position of a stop: weighted median of its points (findStops). A point weighs
+ * 1/accuracy² × the time it stands for (until the next point), clamped to
+ * [minMs, maxMs] – walking points 20 s apart do not outweigh minutes spent in one place,
+ * and one point before a silent night does not outweigh the rest.
+ */
+export const STOP_CENTRE = { minMs: 1e3, maxMs: 300e3 };
 /** Faster jumps are GPS errors, m/s (~250 km/h). */
 export const MAX_SPEED = 70;
 /** A silent gap longer than this is treated as "stood still, then drove", s. */

@@ -226,6 +226,50 @@ test('spike: a fast but possible move between two points seconds apart is kept',
   assert.deepEqual(keptSeconds(rows), [0, 10, 12, 22]);
 });
 
+test('fast detour: an accurate repeat of an old position while walking is dropped', () => {
+  // 1.2 m/s, a point every 20 s; at 70 s the phone repeats the fix from 20 s (48 m back in 10 s)
+  const rows = [0, 20, 40, 60, 80, 100, 120].map((s) => row(T0 + s * SEC, north(s * 1.2), HOME.lon, { gps_accuracy: 8 }));
+  rows.splice(4, 0, row(T0 + 70 * SEC, north(24), HOME.lon, { gps_accuracy: 8 }));
+  assert.deepEqual(keptSeconds(rows), [0, 20, 40, 60, 80, 100, 120]);
+});
+
+test('fast detour: turning back at walking pace is kept', () => {
+  const rows = [0, 20, 40, 60, 80, 100].map((s, i) =>
+    row(T0 + s * SEC, north(i <= 3 ? i * 24 : (6 - i) * 24), HOME.lon, { gps_accuracy: 8 }));
+  assert.deepEqual(keptSeconds(rows), [0, 20, 40, 60, 80, 100]);
+});
+
+test('stop: its points are drawn at its position, weighted by accuracy and time', () => {
+  const rows = [
+    row(T0, HOME.lat, HOME.lon, { gps_accuracy: 5 }),
+    row(T0 + 5 * MIN, north(100), HOME.lon, { gps_accuracy: 40 }), // Wi-Fi position 100 m off
+    row(T0 + 10 * MIN, north(4), HOME.lon, { gps_accuracy: 5 }),
+    row(T0 + 15 * MIN, north(3000), HOME.lon, { gps_accuracy: 5 }),
+  ];
+  const tr = buildTrack(rows, [T0, T0 + 15 * MIN], DEFAULT_CONFIG);
+  assert.equal(tr.stops.length, 1);
+  const stop = tr.stops[0];
+  assert.ok(distance(stop, HOME) < 5, `stop ${distance(stop, HOME)} m from home`);
+  assert.equal(tr.path.length, tr.pts.length);
+  tr.path.slice(0, 3).forEach((p, i) => {
+    assert.deepEqual([p.t, p.lat, p.lon], [tr.pts[i].t, stop.lat, stop.lon]);
+  });
+  assert.equal(tr.pts[1].lat, north(100)); // the points themselves are untouched
+  assert.equal(tr.path[3], tr.pts[3]);
+});
+
+test('stop: a walk around the block before staying home does not move it', () => {
+  // 4 Dec: arrival with a stroll 50–90 m from home (points every 20 s, ±9 m), then an hour
+  // at home (points every 3 min, ±11 m). The mean put the stop across the street.
+  const walk = [90, 80, 70, 60, 50, 60, 70, 80, 90, 80, 70, 60, 50, 40, 30, 20].map((m, i) =>
+    row(T0 + i * 20 * SEC, north(-m), HOME.lon, { gps_accuracy: 9 }));
+  const home = Array.from({ length: 20 }, (_, i) =>
+    row(T0 + 6 * MIN + i * 3 * MIN, north(i % 2 ? 2 : -2), HOME.lon, { gps_accuracy: 11 }));
+  const tr = buildTrack([...walk, ...home], [T0, T0 + 70 * MIN], DEFAULT_CONFIG);
+  assert.equal(tr.stops.length, 1);
+  assert.ok(distance(tr.stops[0], HOME) < 5, `stop ${distance(tr.stops[0], HOME)} m from home`);
+});
+
 test('car: a straight drive and a right-angle turn are kept', () => {
   // 15 m/s (54 km/h), a point every 20 s = 300 m apart
   const rows = [
