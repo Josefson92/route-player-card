@@ -47,7 +47,7 @@ vehicles and other trackers, built on the history Home Assistant already records
 - **Follow mode** keeps all markers in view while playing.
 - **Free map** – OpenStreetMap by default, any other tile server configurable, no API key.
 - **Single file**, no CDN – Leaflet is bundled.
-- **English and Czech**, follows the Home Assistant language, time format and unit system (km / mi).
+- **English, Czech and Dutch**, follows the Home Assistant language, time format and unit system (km / mi).
 - Visual editor for the common options.
 
 ## Installation
