@@ -35,7 +35,8 @@ export const DEFAULT_TILE_ATTRIBUTION =
   '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors';
 
 export const DEFAULT_CONFIG = {
-  hours: 24,            // default time range when the card opens
+  range: 'hours',       // range when the card opens: 'hours' (the last `hours`), 'today' or 'yesterday'
+  hours: 24,            // hours back from now for range: hours
   start_at_end: false,  // after loading, put the playhead at the end (latest positions)
   live: false,          // open in live mode (current positions in real time)
   max_accuracy: 150,    // m – points with worse gps_accuracy are dropped
@@ -53,6 +54,9 @@ export const DEFAULT_CONFIG = {
  * clamped and non-numbers fall back to the default (e.g. stop_minutes: 0 would turn
  * every GPS point into a stop and freeze the browser).
  */
+/** Allowed values of the `range` option. */
+export const RANGES = ['hours', 'today', 'yesterday'];
+
 export const NUMBER_LIMITS = {
   hours: [1, 8760],
   max_accuracy: [10, 100000],

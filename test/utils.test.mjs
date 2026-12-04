@@ -2,12 +2,26 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-const { shiftRange, tileReferrerPolicy } = await import('../src/utils.js');
+const { quickRange, shiftRange, tileReferrerPolicy } = await import('../src/utils.js');
 
 const d = (s) => new Date(s); // local time
 const NOW = d('2026-12-03T14:30');
 const shift = (from, to, step) => shiftRange(d(from), d(to), step, NOW)?.map((x) => x.toISOString());
 const iso = (...xs) => xs.map((s) => d(s).toISOString());
+const quick = (q, now = NOW) => quickRange(q, now).map((x) => x.toISOString());
+
+test('quick ranges: today, yesterday and hours back', () => {
+  assert.deepEqual(quick('today'), iso('2026-12-03T00:00', '2026-12-03T14:30'));
+  assert.deepEqual(quick('yesterday'), iso('2026-12-02T00:00', '2026-12-03T00:00'));
+  assert.deepEqual(quick(24), iso('2026-12-02T14:30', '2026-12-03T14:30'));
+  assert.deepEqual(quick('14'), iso('2026-12-03T00:30', '2026-12-03T14:30'));
+});
+
+test('quick range yesterday starts at midnight on the day after a DST change', () => {
+  // Midnight to midnight in local time, whatever the length of the day (23–25 h).
+  assert.deepEqual(quick('yesterday', d('2026-10-26T09:00')), iso('2026-10-25T00:00', '2026-10-26T00:00'));
+  assert.deepEqual(quick('yesterday', d('2026-03-30T09:00')), iso('2026-03-29T00:00', '2026-03-30T00:00'));
+});
 
 test('today so far steps back to all of yesterday', () => {
   assert.deepEqual(shift('2026-12-03T00:00', '2026-12-03T14:30', -1), iso('2026-12-02T00:00', '2026-12-03T00:00'));

@@ -94,7 +94,8 @@ with its toolbars, so the map keeps its size even in a narrow column.
 | Option | Default | Description |
 |---|---|---|
 | `entities` | *required* | List of `device_tracker` / `person` entities, or objects (see below) |
-| `hours` | `24` | Time range shown when the card opens, hours back from now |
+| `range` | `hours` | Time range shown when the card opens: `today` (since midnight), `yesterday` or `hours` (the last `hours`) |
+| `hours` | `24` | Hours back from now for `range: hours` |
 | `start_at_end` | `false` | After loading, put the playhead at the end of the range, so the map shows the current positions; Play then starts from the beginning |
 | `live` | `false` | Open the card in live mode (current positions in real time); the **History** button switches to playback |
 | `stop_minutes` | `10` | Minimum duration of a stop, minutes |

@@ -107,6 +107,26 @@ export function shiftRange(from, to, step, now) {
   return [start, end];
 }
 
+/**
+ * Range [from, to] for a shortcut: 'today' (midnight up to now), 'yesterday' (whole day)
+ * or a number of hours back from now.
+ */
+export function quickRange(q, now) {
+  if (q === 'today') {
+    const from = new Date(now);
+    from.setHours(0, 0, 0, 0);
+    return [from, new Date(now)];
+  }
+  if (q === 'yesterday') {
+    const to = new Date(now);
+    to.setHours(0, 0, 0, 0);
+    const from = new Date(to);
+    from.setDate(from.getDate() - 1); // correct across DST changes
+    return [from, to];
+  }
+  return [new Date(now - Number(q) * 3600e3), new Date(now)];
+}
+
 const OSM_TILE_HOST = 'tile.openstreetmap.org';
 
 /**

@@ -1,13 +1,27 @@
 // Visual card editor, built on HA's own <ha-form>.
 // Only the common options are shown; colors, names and pictures stay in YAML.
 
-import { DEFAULT_COLORS, DEFAULT_CONFIG, DEFAULT_TILE_URL } from './constants.js';
+import { DEFAULT_COLORS, DEFAULT_CONFIG, DEFAULT_TILE_URL, RANGES } from './constants.js';
 import { createLocalizer } from './localize.js';
 
-/** Form schema; `t` translates the title of the expandable section (ha-form shows it as is). */
-const schema = (t) => [
+/**
+ * Form schema; `t` translates the section title and the range choices (ha-form shows them
+ * as is). The hours field is shown only for range: hours.
+ */
+const schema = (t, range) => [
   { name: 'entities', selector: { entity: { multiple: true, filter: { domain: ['device_tracker', 'person'] } } } },
-  { name: 'hours', selector: { number: { min: 1, max: 744, mode: 'box', unit_of_measurement: 'h' } } },
+  {
+    name: 'range',
+    selector: {
+      select: {
+        mode: 'dropdown',
+        options: RANGES.map((value) => ({ value, label: t(value === 'hours' ? 'editor_range_hours' : value) })),
+      },
+    },
+  },
+  ...(range === 'hours'
+    ? [{ name: 'hours', selector: { number: { min: 1, max: 744, mode: 'box', unit_of_measurement: 'h' } } }]
+    : []),
   { name: 'start_at_end', selector: { boolean: {} } },
   { name: 'live', selector: { boolean: {} } },
   {
@@ -30,7 +44,7 @@ const schema = (t) => [
 /** Fields with a helper text below them (`editor_<name>_helper`). */
 const HELPERS = ['tile_url', 'tile_referrer'];
 
-const FORM_FIELDS = ['hours', 'start_at_end', 'live', 'stop_minutes', 'stop_radius', 'max_accuracy', 'tile_url', 'tile_attribution', 'tile_referrer', 'dark_tiles'];
+const FORM_FIELDS = ['range', 'hours', 'start_at_end', 'live', 'stop_minutes', 'stop_radius', 'max_accuracy', 'tile_url', 'tile_attribution', 'tile_referrer', 'dark_tiles'];
 
 export class RoutePlayerCardEditor extends HTMLElement {
   setConfig(config) {
@@ -51,13 +65,18 @@ export class RoutePlayerCardEditor extends HTMLElement {
     for (const key of FORM_FIELDS) data[key] = this._config[key] ?? DEFAULT_CONFIG[key];
     if (data.tile_url === DEFAULT_TILE_URL) data.tile_url = '';
     if (!this._config.tile_attribution) data.tile_attribution = '';
+    if (!RANGES.includes(data.range)) data.range = DEFAULT_CONFIG.range;
+    if (data.range !== this._range) {
+      this._range = data.range;
+      this._form.schema = schema(this._t, data.range);
+    }
     this._form.data = data;
   }
 
   _createForm() {
     const { t } = createLocalizer(this._hass);
+    this._t = t;
     this._form = document.createElement('ha-form');
-    this._form.schema = schema(t);
     this._form.computeLabel = (s) => t(`editor_${s.name}`);
     this._form.computeHelper = (s) => (HELPERS.includes(s.name) ? t(`editor_${s.name}_helper`) : undefined);
     this._form.addEventListener('value-changed', (ev) => this._changed(ev.detail.value));

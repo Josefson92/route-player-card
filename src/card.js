@@ -12,7 +12,7 @@ import * as L from 'leaflet/dist/leaflet-src.esm.js';
 import {
   DEFAULT_COLORS, DEFAULT_CONFIG, DEFAULT_MAP_HEIGHT, DEFAULT_SPEED, DEFAULT_TILE_ATTRIBUTION, DEFAULT_TILE_URL,
   EDITOR_TYPE, EDIT_MODE_SPACE, LIVE, PANEL_HEIGHT, PIN, PIN_BOX_TOP, SELECT_ZOOM, SPEEDS, SPEED_STORAGE_KEY,
-  NUMBER_LIMITS, TOGETHER, TOOLTIP_OFFSETS, ZONES_STORAGE_KEY,
+  NUMBER_LIMITS, RANGES, TOGETHER, TOOLTIP_OFFSETS, ZONES_STORAGE_KEY,
 } from './constants.js';
 import {
   analyseTrack, buildTrack, fetchHistory, findArrivals, historyRows, liveSpeed, segmentSpeed, trackPoints,
@@ -21,15 +21,16 @@ import { groupSize, layoutMarkers } from './layout.js';
 import { createLocalizer, formatDuration } from './localize.js';
 import { styles } from './styles.js';
 import {
-  clampNumbers, distance, escapeHtml, sanitizeAttribution, shiftRange, tileReferrerPolicy, toInputValue,
+  clampNumbers, distance, escapeHtml, quickRange, sanitizeAttribution, shiftRange, tileReferrerPolicy, toInputValue,
 } from './utils.js';
 
 /**
- * Card options with defaults applied and numbers kept in a sane range;
- * empty tile options fall back to OpenStreetMap.
+ * Card options with defaults applied and numbers kept in a sane range; an unknown range
+ * falls back to the default and empty tile options fall back to OpenStreetMap.
  */
 function normalizeConfig(config) {
   const cfg = clampNumbers({ ...DEFAULT_CONFIG, ...config }, NUMBER_LIMITS, DEFAULT_CONFIG);
+  if (!RANGES.includes(cfg.range)) cfg.range = DEFAULT_CONFIG.range;
   if (!cfg.tile_url) cfg.tile_url = DEFAULT_TILE_URL;
   if (!cfg.tile_attribution) cfg.tile_attribution = cfg.tile_url === DEFAULT_TILE_URL ? DEFAULT_TILE_ATTRIBUTION : '';
   return cfg;
@@ -267,9 +268,9 @@ export class RoutePlayerCard extends HTMLElement {
       </div>`;
     this._$ = (id) => root.getElementById(id);
 
-    const now = new Date();
-    this._$('to').value = toInputValue(now);
-    this._$('from').value = toInputValue(new Date(now - this._config.hours * 3600e3));
+    const [from, to] = this._defaultRange();
+    this._$('from').value = toInputValue(from);
+    this._$('to').value = toInputValue(to);
 
     this._showLiveMode();
     this._bindEvents(root);
@@ -444,17 +445,13 @@ export class RoutePlayerCard extends HTMLElement {
   }
 
   _quickRange(q) {
-    const now = new Date();
-    let from, to = now;
-    if (q === 'today') {
-      from = new Date(now); from.setHours(0, 0, 0, 0);
-    } else if (q === 'yesterday') {
-      to = new Date(now); to.setHours(0, 0, 0, 0);
-      from = new Date(to); from.setDate(from.getDate() - 1); // correct across DST changes
-    } else {
-      from = new Date(now - Number(q) * 3600e3);
-    }
-    this._setRange(from, to);
+    this._setRange(...quickRange(q, new Date()));
+  }
+
+  /** Range the card opens with (options range and hours). */
+  _defaultRange() {
+    const { range, hours } = this._config;
+    return quickRange(range === 'hours' ? hours : range, new Date());
   }
 
   /** Moves the chosen range one step back or forward (see shiftRange) and loads it. */
@@ -597,7 +594,7 @@ export class RoutePlayerCard extends HTMLElement {
 
   /* ---------- live mode ---------- */
 
-  /** Live button: live mode, or back to the history of the last `hours` up to now. */
+  /** Live button: live mode, or back to the history of the default range. */
   _setLive(on) {
     this._live = on;
     this._showLiveMode();
@@ -609,8 +606,7 @@ export class RoutePlayerCard extends HTMLElement {
     } else {
       // Routes and stats stay hidden until _load replaces the live tracks (see _liveTracks).
       this._stopLive();
-      const now = new Date();
-      this._setRange(new Date(now - this._config.hours * 3600e3), now);
+      this._setRange(...this._defaultRange());
     }
   }
 
