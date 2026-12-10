@@ -143,6 +143,19 @@ To know since when, the card loads the last 3 hours of history from Home Assista
 starts (and again every few hours); everything else comes from the entity updates the dashboard
 already receives. *Follow* and the zone switches are in the **Options ▾** menu.
 
+## Where the data comes from
+
+The card shows only what Home Assistant actually received from your devices and stored in its
+history. It does not add anything from third-party services, does not look up locations anywhere
+else and does not make up missing points. The result therefore always depends on the quality of
+the data: how often a device reports its location and how precise it is. The filter described in
+[How it works](#how-it-works) removes typical GPS and Wi-Fi errors, but it cannot make a sparse
+track denser. If a phone sent nothing for 10 minutes, the card draws a straight line between the
+last two points.
+
+An example of how I set up my phones, zones and an automation for denser tracks is at the
+[end of this page](#example-how-i-set-up-my-phones).
+
 ## How it works
 
 - History is read with the `history/history_during_period` WebSocket command including
@@ -231,3 +244,245 @@ It's entirely optional – the card is and will stay free.
 
 MIT – see [LICENSE](LICENSE). The bundled [Leaflet](https://leafletjs.com) is BSD-2-Clause, see
 [THIRD_PARTY_LICENSES](THIRD_PARTY_LICENSES). Map data © OpenStreetMap contributors.
+
+## Example: how I set up my phones
+
+This is the setup I use. It is **an example, not a recipe that works everywhere**: phones, Android
+versions, zones and habits differ. Take it as a starting point, adopt what suits you, and set it up
+and tune it yourself on your own phones, keeping an eye on the battery. It is for the **Android**
+Companion app (tuned on two Samsung Galaxy phones). The iOS app reports location differently and
+has no high accuracy mode. See the official
+[location documentation](https://companion.home-assistant.io/docs/core/location/) for details.
+
+<details>
+<summary>Show the example</summary>
+
+### Phone
+
+1. **Location permission** *Allow all the time* with **precise location** on
+   (Settings → Apps → Home Assistant → Permissions → Location).
+2. **Battery: Unrestricted** for the Home Assistant app (Settings → Apps → Home Assistant → Battery).
+   On Samsung, if updates still arrive late, also add the app to *Never sleeping apps*
+   (Settings → Battery → Background usage limits).
+3. **Wi-Fi scanning and Bluetooth scanning** on (Settings → Location → Location services).
+   Without GPS, the position comes from nearby Wi-Fi networks, and it is much worse without them.
+4. **Physical activity** permission granted to the app.
+5. **Minimum accuracy** in the app (Settings → Companion app → Manage sensors → Background location):
+   50 m works well for me. Worse positions are not sent at all.
+6. *Optional, check what it means first:* **notification access** for the Home Assistant app
+   (Settings → Notifications → Notification access, the name varies). On one of my phones
+   without it, Android treated the app as idle and delivered locations only every 2–10 minutes;
+   with it, about every minute. It allows the app to read your notifications; the app sends
+   them to Home Assistant only if you enable its notification sensors (off by default).
+
+With these settings and no GPS, expect a position about every minute or less often, with an accuracy
+of tens of metres. Good enough for stops, rough for trips.
+
+### Zones
+
+I add zones (Settings → Areas, labels & zones → Zones) for the places where I spend time: home,
+work, school. In a zone GPS is off and saves battery; outside zones the high accuracy mode runs
+(see below).
+
+- I make the radius large enough for a worse Wi-Fi position to stay inside. With a small zone the
+  phone keeps "leaving and entering" at its edge and GPS turns on for nothing.
+- Passive zones do not change the state of the tracker, so they count as away and GPS runs there.
+
+### High accuracy mode outside zones
+
+**High accuracy mode** of the Companion app uses GPS at a fixed interval (20 s in my case) and gives
+much denser and more precise tracks: a point every 10–20 seconds, outdoors with an accuracy of a few
+to about 20 metres. It costs battery, most of all when standing in a building where GPS searches for
+a signal in vain. My automation therefore:
+
+- **turns it on** after 1 minute outside a zone, and **off** after 2 minutes in a zone and below
+  20 % battery;
+- **turns it off when standing still outside a zone, too:** every 5 minutes it compares the position
+  with the saved one, and when the phone moved less than 150 m, it turns GPS off and keeps the saved
+  position as an anchor;
+- **turns it back on** when a position more than 200 m from the anchor arrives, at once when
+  Android Auto connects, or when the Detected activity sensor reports driving or cycling for at
+  least 2 minutes. During such a trip the standing check does not turn it off unless no position
+  arrived for more than 15 minutes.
+
+The price: when you leave the anchor on foot, the first few hundred metres of the track may be
+missing (until the battery-saving position shows more than 200 m).
+
+Steps:
+
+1. In the app, enable the **High accuracy mode**, **High accuracy update interval**, **Battery level**,
+   **Android Auto** and **Detected activity** sensors (Settings → Companion app → Manage sensors),
+   so Home Assistant sees them.
+2. Create a **Text** helper (Settings → Devices & services → Helpers) with the ID
+   `input_text.phone_location_anchors` and a maximum length of 255. The automation stores the
+   anchors of all phones in it (`phone=lat lon;…`).
+3. Set the interval once, e.g. 20 seconds, in **Developer tools → Actions** (for each phone):
+
+   ```yaml
+   action: notify.mobile_app_phone_a
+   data:
+     message: command_high_accuracy_mode
+     data:
+       command: high_accuracy_set_update_interval
+       high_accuracy_update_interval: 20
+   ```
+
+4. Add the automation below and replace `phone_a` and `phone_b` with the names of your phones,
+   i.e. what follows `device_tracker.` and `notify.mobile_app_`. The automation derives the sensors
+   `binary_sensor.<name>_high_accuracy_mode`, `sensor.<name>_battery_level` and
+   `binary_sensor.<name>_android_auto` from the name too; if you renamed them, adjust them. It finds
+   the activity sensor through the device. Every phone goes into `phones` and into the triggers.
+5. After a few days, check in the history that the mode turns on and off when it should and how
+   the battery does, and adjust the values.
+
+```yaml
+alias: Phones – high accuracy location outside zones
+description: >-
+  Turns on the high accuracy mode (GPS) of the Companion app outside active zones and off in a zone (on after 1
+  min away, off after 2 min in a zone, off below 20 % battery). Standing still outside a zone: every 5 min the position
+  is compared with the saved one; less than 150 m = standing, GPS off and the saved position stays as an anchor.
+  GPS comes back on when a position is more than 200 m from the anchor, at once with Android Auto, or when Detected
+  activity reports in_vehicle/on_bicycle for 2 min. During such a trip the 5 min check keeps GPS on unless no position
+  arrived for 15 min (no endless search for a signal indoors).
+triggers:
+- trigger: state
+  id: left_zone
+  entity_id:
+  - device_tracker.phone_a
+  - device_tracker.phone_b
+  to: not_home
+  for:
+    minutes: 1
+- trigger: state
+  id: entered_zone
+  entity_id:
+  - device_tracker.phone_a
+  - device_tracker.phone_b
+  from: not_home
+  for:
+    minutes: 2
+- trigger: state
+  id: moved
+  entity_id:
+  - device_tracker.phone_a
+  - device_tracker.phone_b
+  attribute: latitude
+- trigger: state
+  id: android_auto
+  entity_id:
+  - binary_sensor.phone_a_android_auto
+  - binary_sensor.phone_b_android_auto
+  to: 'on'
+- trigger: state
+  id: activity
+  entity_id:
+  - sensor.phone_a_detected_activity
+  - sensor.phone_b_detected_activity
+  to:
+  - in_vehicle
+  - on_bicycle
+  for:
+    minutes: 2
+- trigger: time_pattern
+  id: tick
+  minutes: /5
+conditions: []
+actions:
+- repeat:
+    for_each: >-
+      {% if trigger.id == 'tick' %}{{ phones }}{% else %}{% set ns = namespace(found=[]) %}{% for x in phones %}{%
+      if device_id('device_tracker.' ~ x) == device_id(trigger.entity_id) %}{% set ns.found = ns.found + [x] %}{%
+      endif %}{% endfor %}{{ ns.found }}{% endif %}
+    sequence:
+    - variables:
+        phone: >-
+          {{ repeat.item }}
+        zone_state: >-
+          {{ states('device_tracker.' ~ phone) }}
+        have: >-
+          {{ states('binary_sensor.' ~ phone ~ '_high_accuracy_mode') }}
+        battery_ok: >-
+          {{ states('sensor.' ~ phone ~ '_battery_level') | int(100) > 20 }}
+        in_car: >-
+          {{ is_state('binary_sensor.' ~ phone ~ '_android_auto', 'on') }}
+        activity_sensor: >-
+          {{ device_entities(device_id('device_tracker.' ~ phone)) | select('match', 'sensor\..*_detected_activity$')
+          | first | default('') }}
+        driving: >-
+          {{ activity_sensor != '' and states(activity_sensor) in ['in_vehicle', 'on_bicycle'] and (now() - states[activity_sensor].last_changed).total_seconds()
+          >= 110 }}
+        silent_min: >-
+          {{ ((as_timestamp(now()) - as_timestamp(states['device_tracker.' ~ phone].last_updated, 0)) / 60) | round(1)
+          }}
+        lat: >-
+          {{ state_attr('device_tracker.' ~ phone, 'latitude') }}
+        lon: >-
+          {{ state_attr('device_tracker.' ~ phone, 'longitude') }}
+        position_ok: >-
+          {{ lat is number and lon is number }}
+        saved: >-
+          {{ states(helper) }}
+        distance_m: >-
+          {% set ns = namespace(k=[]) %}{% for p in saved.split(';') %}{% set kv = p.split('=') %}{% if kv | length
+          == 2 and kv[0] == phone %}{% set ns.k = kv[1].split(' ') %}{% endif %}{% endfor %}{% set k = ns.k %}{{
+          (distance(lat, lon, k[0] | float, k[1] | float) * 1000) | round(0) if position_ok and k | length == 2
+          and k[0] is match('^-?[0-9.]+$') and k[1] is match('^-?[0-9.]+$') else -1 }}
+        decision: >-
+          {% if zone_state != 'not_home' or not battery_ok %}off|clear{% elif in_car %}on|keep{% elif have == 'off'
+          %}{{ ('on' if driving or distance_m < 0 or distance_m > 200 else 'off') ~ '|keep' }}{% elif trigger.id
+          == 'tick' %}{{ 'off|keep' if 0 <= distance_m < 150 and not (driving and silent_min < 15) else 'on|save'
+          }}{% else %}on|keep{% endif %}
+        want: >-
+          {{ decision.split('|')[0] }}
+        store: >-
+          {{ decision.split('|')[1] }}
+        may_act: >-
+          {{ have in ['on', 'off'] and zone_state not in ['unknown', 'unavailable'] and (trigger.id != 'moved' or
+          (have == 'off' and distance_m >= 0)) }}
+    - if:
+      - condition: template
+        value_template: >-
+          {{ may_act and want != have }}
+      then:
+      - action: >-
+          {{ 'notify.mobile_app_' ~ phone }}
+        data:
+          message: command_high_accuracy_mode
+          data:
+            command: >-
+              {{ 'turn_on' if want == 'on' else 'turn_off' }}
+            ttl: 0
+            priority: high
+    - if:
+      - condition: template
+        value_template: >-
+          {{ may_act and ((store == 'clear' and distance_m >= 0) or (store == 'save' and position_ok)) }}
+      then:
+      - action: input_text.set_value
+        target:
+          entity_id: >-
+            {{ helper }}
+        data:
+          value: >-
+            {% set others = saved.split(';') | reject('match', '^' ~ phone ~ '=') | select('search', '=') | list
+            %}{{ (others + ([phone ~ '=' ~ (lat | round(5)) ~ ' ' ~ (lon | round(5))] if store == 'save' else []))
+            | join(';') }}
+mode: queued
+max: 20
+variables:
+  helper: input_text.phone_location_anchors
+  phones:
+  - phone_a
+  - phone_b
+```
+
+Notes:
+
+- `ttl: 0` and `priority: high` ask Android to deliver the command at once; without them one of
+  my phones carried out the command 8–14 minutes late.
+- Commands are described in the
+  [notification commands](https://companion.home-assistant.io/docs/notifications/notification-commands/)
+  documentation.
+- For a car, a dedicated GPS tracker usually gives better tracks than any phone.
+
+</details>
