@@ -113,6 +113,27 @@ test('spike: a return after more than two minutes is kept', () => {
   assert.deepEqual(keptSeconds(rows), [0, 70, 140]);
 });
 
+test('spike: a position far off after a silent stop is dropped', () => {
+  // phone at home reports every few minutes, then one accurate-looking Wi-Fi position
+  // 240 m off and right back home (pattern of 7. 12. 2026)
+  const rows = [
+    row(T0, HOME.lat, HOME.lon, { gps_accuracy: 25 }),
+    row(T0 + 157 * SEC, north(160), east(-180), { gps_accuracy: 13 }),
+    row(T0 + 184 * SEC, north(1), HOME.lon, { gps_accuracy: 23 }),
+    row(T0 + 300 * SEC, HOME.lat, HOME.lon, { gps_accuracy: 20 }),
+  ];
+  assert.deepEqual(keptSeconds(rows), [0, 184, 300]);
+});
+
+test('spike: after a silent stop a return later than two minutes is kept', () => {
+  const rows = [
+    row(T0, HOME.lat, HOME.lon),
+    row(T0 + 157 * SEC, north(160), east(-180)),
+    row(T0 + 300 * SEC, north(1), HOME.lon),
+  ];
+  assert.deepEqual(keptSeconds(rows), [0, 157, 300]);
+});
+
 test('spike: a phone flipping between home and a Wi-Fi position 200 m off stays home', () => {
   // indoors, every 10–20 s; the far points are as accurate as the home ones
   // (pattern of 1. 12. 2026; i adds a metre of jitter, so no two points are identical)
@@ -266,6 +287,23 @@ test('stop: a walk around the block before staying home does not move it', () =>
   const home = Array.from({ length: 20 }, (_, i) =>
     row(T0 + 6 * MIN + i * 3 * MIN, north(i % 2 ? 2 : -2), HOME.lon, { gps_accuracy: 11 }));
   const tr = buildTrack([...walk, ...home], [T0, T0 + 70 * MIN], DEFAULT_CONFIG);
+  assert.equal(tr.stops.length, 1);
+  assert.ok(distance(tr.stops[0], HOME) < 5, `stop ${distance(tr.stops[0], HOME)} m from home`);
+});
+
+test('stop: a precise fix on the way in, then a silent phone, does not move it', () => {
+  // 8 Dec: arrival with GPS ±4–6 m, the last fix 50 m off (at the neighbours') followed by
+  // 3 min of silence, then indoor positions at home (±10–36 m). Weighting by 1/accuracy²
+  // put the end of the route at the neighbours'.
+  const rows = [
+    row(T0, north(-92), HOME.lon, { gps_accuracy: 4 }),
+    row(T0 + 40 * SEC, north(-79), HOME.lon, { gps_accuracy: 5 }),
+    row(T0 + 66 * SEC, north(-50), HOME.lon, { gps_accuracy: 6 }),
+    row(T0 + 250 * SEC, north(1), HOME.lon, { gps_accuracy: 36 }),
+    row(T0 + 10 * MIN, HOME.lat, HOME.lon, { gps_accuracy: 10 }),
+    row(T0 + 75 * MIN, north(-1), HOME.lon, { gps_accuracy: 14 }),
+  ];
+  const tr = buildTrack(rows, [T0, T0 + 160 * MIN], DEFAULT_CONFIG);
   assert.equal(tr.stops.length, 1);
   assert.ok(distance(tr.stops[0], HOME) < 5, `stop ${distance(tr.stops[0], HOME)} m from home`);
 });

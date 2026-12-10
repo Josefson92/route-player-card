@@ -3,7 +3,8 @@
 // Everything here is plain data – no Leaflet, no DOM.
 
 import {
-  ARRIVAL_LOOKBACK, GAP_MIN_SECONDS, GAP_SPEED, MAX_SPEED, MOVE_MERGE_MS, SPIKE, STOP_CENTRE, THIN,
+  ARRIVAL_LOOKBACK, GAP_MIN_SECONDS, GAP_SPEED, MAX_SPEED, MAX_SPEED_MIN_JUMP, MOVE_MERGE_MS, SPIKE,
+  STOP_CENTRE, THIN,
 } from './constants.js';
 import { distance } from './utils.js';
 
@@ -62,7 +63,7 @@ function cleanPoints(points) {
       if (prev.lat === p.lat && prev.lon === p.lon) continue;
       const dt = (p.t - prev.t) / 1000;
       const d = distance(prev, p);
-      if (dt > 0 && d / dt > MAX_SPEED && d > 1000) continue; // GPS jump
+      if (dt > 0 && d / dt > MAX_SPEED && d > MAX_SPEED_MIN_JUMP) continue; // GPS jump
       if (p.t <= prev.t) { out[out.length - 1] = p; continue; }
     }
     out.push(p);
@@ -133,11 +134,15 @@ function removeInaccurateBetween(points) {
  * (0 = no spike). See SPIKE for the rules.
  */
 function spikeLength(a, points, i) {
+  const first = points[i];
+  // After a silent stop the spike is timed from its own first point: a phone standing
+  // still reports every few minutes, and that silence says nothing about the spike.
+  const since = first.t - a.t > SPIKE.maxMs ? first.t : a.t;
   for (let k = 1; k <= SPIKE.maxPoints; k++) {
     const c = points[i + k];
-    if (!c || c.t - a.t > SPIKE.maxMs) return 0;
+    if (!c || c.t - since > SPIKE.maxMs) return 0;
     const spike = points.slice(i, i + k);
-    const first = spike[0], last = spike[k - 1];
+    const last = spike[k - 1];
     const worse = spike.every((b) => accuracyOf(b) > Math.max(accuracyOf(a), accuracyOf(c)));
     // Noise; unless `c` is reached only by a jump: then `c` may be a teleport, and judging it
     // needs `first` as its neighbour.
@@ -184,7 +189,7 @@ function removeSpikesOnce(points) {
  */
 function removeSpikes(points) {
   let out = points;
-  for (let pass = 0; pass < 5; pass++) {
+  for (let pass = 0; pass < SPIKE.passes; pass++) {
     const next = removeSpikesOnce(out);
     if (next.length === out.length) break;
     out = next;
@@ -218,7 +223,7 @@ function removeFastDetours(points) {
 }
 
 /** Points closer than this cannot be told from GPS jitter, m (see THIN). */
-export function jitterBetween(a, b) {
+function jitterBetween(a, b) {
   return THIN.factor * Math.max(accuracyOf(a) || THIN.unknownAcc, accuracyOf(b) || THIN.unknownAcc);
 }
 
@@ -271,7 +276,8 @@ function stopCentre(points, end) {
   const items = points.map((p, k) => {
     const until = k + 1 < points.length ? points[k + 1].t : end;
     const ms = Math.min(Math.max(until - p.t, STOP_CENTRE.minMs), STOP_CENTRE.maxMs);
-    return { p, w: ms / (accuracyOf(p) || THIN.unknownAcc) ** 2 };
+    const acc = Math.max(accuracyOf(p) || THIN.unknownAcc, STOP_CENTRE.minAcc);
+    return { p, w: ms / acc ** 2 };
   });
   const half = items.reduce((sum, it) => sum + it.w, 0) / 2;
   const median = (key) => {
@@ -313,6 +319,7 @@ function findStops(points, segs, rangeEnd, radius, minMinutes) {
  * Movement intervals [start, end] for the timeline and the travelled distance.
  * Every segment outside a stop is movement, even a short one (walking with frequent
  * updates moves only a few metres between points); GPS noise inside a stop is not counted.
+ * Sets `move` = false on the segments inside a stop (in place, like findStops() sets `stop`).
  */
 function findMoves(points, segs) {
   const moves = [];
@@ -405,8 +412,8 @@ export async function findArrivals(hass, tracks, from, cfg) {
   let res;
   try {
     res = await fetchHistory(hass, lookbackStart, from, open.map((o) => o.id));
-  } catch (err) {
-    return;
+  } catch {
+    return; // the arrival stays at the start of the range
   }
   open.forEach(({ id, track }) => {
     const stop = track.stops[0];

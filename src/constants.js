@@ -49,14 +49,15 @@ export const DEFAULT_CONFIG = {
   dark_tiles: true,     // invert map tiles when HA uses a dark theme
 };
 
+/** Allowed values of the `range` option. */
+export const RANGES = ['hours', 'today', 'yesterday'];
+
 /**
  * Allowed range of the numeric options, [min, max]. Values from YAML outside it are
  * clamped and non-numbers fall back to the default (e.g. stop_minutes: 0 would turn
  * every GPS point into a stop and freeze the browser).
+ * The visual editor offers narrower, everyday ranges (see editor.js); YAML may go up to these.
  */
-/** Allowed values of the `range` option. */
-export const RANGES = ['hours', 'today', 'yesterday'];
-
 export const NUMBER_LIMITS = {
   hours: [1, 8760],
   max_accuracy: [10, 100000],
@@ -71,6 +72,8 @@ export const GAP_SPEED = 11;
  * GPS spikes, typically a phone mixing GPS and Wi-Fi positions (see spikeLength):
  * - return: up to `maxReturn` points jump at least `minDist` m away and within `maxMs`
  *   the track returns closer than `returnRatio` × that jump to where it was;
+ *   after more than `maxMs` of silence (a phone standing still reports rarely) the time
+ *   counts from the first spike point (one Wi-Fi position far off, then straight back);
  * - teleport: like return, but up to `maxPoints` points, when both the jump away and
  *   the jump back are faster than `jumpSpeed` m/s (indoors a phone may flip between
  *   its real place and a Wi-Fi position ~200 m off every few seconds);
@@ -91,6 +94,7 @@ export const SPIKE = {
   maxReturn: 2, maxPoints: 6, maxMs: 120e3, minDist: 40, returnRatio: 0.25,
   jumpSpeed: 8, detour: 1.6, noiseRatio: 1.5, denseMs: 90e3, denseRatio: 2,
   paceRatio: 3, paceMinSpeed: 3,
+  passes: 5, // removeSpikes() repeats while it finds any; each pass resolves more of a flipping phone
 };
 /**
  * Thinning of slow movement: a point closer to the last kept one than `factor` × the worse
@@ -105,10 +109,15 @@ export const THIN = { factor: 2, maxMs: 60e3, batchMs: 2e3, unknownAcc: 10 };
  * 1/accuracy² × the time it stands for (until the next point), clamped to
  * [minMs, maxMs] – walking points 20 s apart do not outweigh minutes spent in one place,
  * and one point before a silent night does not outweigh the rest.
+ * Accuracy better than `minAcc` m counts as `minAcc`: a precise outdoor fix on the way in
+ * (often the last one before the phone goes quiet indoors) must not outweigh the
+ * minutes of indoor positions at ±10–20 m that mark where the stop really is.
  */
-export const STOP_CENTRE = { minMs: 1e3, maxMs: 300e3 };
+export const STOP_CENTRE = { minMs: 1e3, maxMs: 300e3, minAcc: 15 };
 /** Faster jumps are GPS errors, m/s (~250 km/h). */
 export const MAX_SPEED = 70;
+/** Such a jump is dropped right away (cleanPoints) only when it is longer than this, m. */
+export const MAX_SPEED_MIN_JUMP = 1000;
 /** A silent gap longer than this is treated as "stood still, then drove", s. */
 export const GAP_MIN_SECONDS = 600;
 /** Movement intervals closer than this are merged on the timeline, ms. */

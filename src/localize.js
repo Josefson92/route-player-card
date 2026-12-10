@@ -280,7 +280,6 @@ export function createLocalizer(hassOrLang) {
   return {
     lang,
     t,
-    imperial,
     /** Date and time, e.g. "Fri 27/11, 9:05"; without the day when `withDay` is false. */
     dateTime: (ms, withDay = true) => (withDay ? dateTimeFmt : timeFmt).format(new Date(ms)),
     /** Distance in km or miles, e.g. "12.4 km". */

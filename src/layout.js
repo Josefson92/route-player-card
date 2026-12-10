@@ -126,13 +126,15 @@ function setGrouped(e, grouped) {
  * `create(ents)` builds a new bubble, `update(marker, ents)` refreshes its label,
  * `together(a, b)` tells whether two items travel together, `spread(key, idxs)` whether
  * the group should be shown spread out. Keys are the entity indices joined by commas.
+ * Returns the keys of all groups on the map now, bubbled or spread.
  */
 export function layoutMarkers(L, map, items, groups) {
   const real = items.map((it) => map.latLngToContainerPoint(it.ll));
   const pos = real.slice(); // where each single marker is drawn (moved when spread)
   const obstacles = [];   // group bubbles, which labels must not cover
   const singles = [];
-  const used = new Set();
+  const used = new Set();      // keys of the bubbles drawn now
+  const groupKeys = new Set(); // keys of all groups, bubbled or spread
   const clusters = clusterPoints(real, (i, j) => groups.together(items[i], items[j]));
 
   for (const cluster of clusters) {
@@ -140,6 +142,7 @@ export function layoutMarkers(L, map, items, groups) {
     cluster.sort((a, b) => items[a].idx - items[b].idx);
     const idxs = cluster.map((i) => items[i].idx);
     const key = idxs.join(',');
+    if (cluster.length > 1) groupKeys.add(key);
     const spread = cluster.length > 1 && groups.spread(key, idxs);
     const centre = centroid(L, real, cluster);
     if (spread) spreadFan(cluster, centre, pos);
@@ -204,4 +207,5 @@ export function layoutMarkers(L, map, items, groups) {
       tooltip.update();
     }
   }
+  return groupKeys;
 }

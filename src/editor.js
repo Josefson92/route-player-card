@@ -7,6 +7,8 @@ import { createLocalizer } from './localize.js';
 /**
  * Form schema; `t` translates the section title and the range choices (ha-form shows them
  * as is). The hours field is shown only for range: hours.
+ * The number fields offer everyday ranges (a month of hours, four hours of stop…); YAML may go
+ * up to NUMBER_LIMITS in constants.js, which is what the card itself enforces.
  */
 const schema = (t, range) => [
   { name: 'entities', selector: { entity: { multiple: true, filter: { domain: ['device_tracker', 'person'] } } } },
@@ -105,7 +107,6 @@ export class RoutePlayerCardEditor extends HTMLElement {
       if (v === undefined || v === '' || v === DEFAULT_CONFIG[key]) delete config[key];
       else config[key] = v;
     }
-    if (config.hours === undefined) config.hours = DEFAULT_CONFIG.hours;
     this._config = config;
     this.dispatchEvent(new CustomEvent('config-changed', { detail: { config }, bubbles: true, composed: true }));
   }

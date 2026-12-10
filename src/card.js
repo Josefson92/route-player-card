@@ -45,14 +45,34 @@ function safeColor(value, fallback) {
   return typeof value === 'string' && window.CSS && CSS.supports('color', value) ? value : fallback;
 }
 
+/**
+ * One configured entity as the card works with it (this._ents[i]).
+ * @typedef {object} EntityView
+ * Config: `id`, `name`, `color` (safe CSS colour), `picture`; `visible` = its chip is on.
+ * Track data (buildTrack(), see history.js): `pts`, `path`, `segs`, `stops`, `moves`, `meters`.
+ * Leaflet layers (_drawLayers): `layer` (everything of the entity), `routeLayer` (route lines
+ * and stops, hidden by the Routes switch), `done` (travelled part), `marker`, `leader`
+ * (line from a spread marker to its real place, layout.js).
+ * Drawn state (_render, layout.js): `doneIdx`/`doneLL` (how much of `done` is drawn),
+ * `tag`, `zone` (label texts), `dir` (label direction), `grouped` (shown in a group bubble).
+ * Live mode: `rows` (history rows the track is built from), `liveState` (last state seen),
+ * `liveArr` (arrival found before the window), `liveDirty` (rows changed since the last build).
+ */
+
 const EMPTY_TRACK = { pts: [], path: [], segs: [], stops: [], moves: [], meters: 0 };
 
 /** Material Design "history" icon (the Live button in live mode). */
 const HISTORY_ICON = 'M13.5 8H12v5l4.28 2.54.72-1.21-3.5-2.08V8M13 3a9 9 0 0 0-9 9H1l3.96 4.03L9 12H6a7 7 0 0 1 7-7 7 7 0 0 1 7 7 7 7 0 0 1-7 7c-1.93 0-3.68-.79-4.94-2.06l-1.42 1.42A8.9 8.9 0 0 0 13 21a9 9 0 0 0 9-9 9 9 0 0 0-9-9';
 
+/** Readable text of a failed history request (an Error, or a websocket error { code, message }). */
+function errorText(err) {
+  return err.message || err.code || err;
+}
+
 /** Settings that affect texts and formatting; the localizer is rebuilt only when they change. */
 function localeKey(hass) {
   const loc = hass.locale || {};
+  // unit_system.length is HA's unit of length ('km' or 'mi'), not the length of anything.
   const units = hass.config && hass.config.unit_system ? hass.config.unit_system.length : '';
   return `${loc.language || hass.language}|${loc.time_format}|${units}`;
 }
@@ -61,14 +81,11 @@ export class RoutePlayerCard extends HTMLElement {
   /* ---------- Lovelace card API ---------- */
 
   setConfig(config) {
-    if (!config || !Array.isArray(config.entities) || !config.entities.length) {
-      throw new Error(createLocalizer(this._hass || undefined).t('error_entities'));
-    }
     // Skip empty items (e.g. a half-written YAML list entry).
-    const items = config.entities
+    const items = (config && Array.isArray(config.entities) ? config.entities : [])
       .map((item) => (typeof item === 'string' ? { entity: item } : item))
       .filter((c) => c && typeof c.entity === 'string' && c.entity);
-    if (!items.length) throw new Error(createLocalizer(this._hass || undefined).t('error_entities'));
+    if (!items.length) throw new Error(createLocalizer(this._hass).t('error_entities'));
     this._config = normalizeConfig(config);
     this._live = this._config.live === true; // the Live button switches it while the card runs
     this._ents = items.map((c, i) => {
@@ -93,7 +110,7 @@ export class RoutePlayerCard extends HTMLElement {
   static getStubConfig(hass) {
     const ids = Object.keys(hass.states).filter((id) =>
       /^(device_tracker|person)\./.test(id) && hass.states[id].attributes.latitude != null);
-    return { entities: ids.slice(0, 2).map((entity, i) => ({ entity, color: DEFAULT_COLORS[i] })), hours: 24 };
+    return { entities: ids.slice(0, 2).map((entity, i) => ({ entity, color: DEFAULT_COLORS[i] })) };
   }
 
   getCardSize() {
@@ -206,7 +223,7 @@ export class RoutePlayerCard extends HTMLElement {
     this._selected = null;  // index of the selected entity
     this._accuracy = null;  // GPS accuracy circle of the selected entity (on the map built below)
     let saved = NaN;
-    try { saved = Number(localStorage.getItem(SPEED_STORAGE_KEY)); } catch (err) { /* storage unavailable */ }
+    try { saved = Number(localStorage.getItem(SPEED_STORAGE_KEY)); } catch { /* storage unavailable */ }
     const speed0 = SPEEDS.includes(saved) ? saved : DEFAULT_SPEED;
 
     const root = this.shadowRoot || this.attachShadow({ mode: 'open' });
@@ -302,7 +319,7 @@ export class RoutePlayerCard extends HTMLElement {
     this._$('livebtn').addEventListener('click', () => this._setLive(!this._live));
     this._$('play').addEventListener('click', () => (this._playing ? this._pause() : this._play()));
     this._$('speed').addEventListener('change', (ev) => {
-      try { localStorage.setItem(SPEED_STORAGE_KEY, ev.target.value); } catch (err) { /* storage unavailable */ }
+      try { localStorage.setItem(SPEED_STORAGE_KEY, ev.target.value); } catch { /* storage unavailable */ }
     });
     this._$('follow').addEventListener('change', (ev) => {
       if (ev.target.checked && this._map) { this._followZoom = this._map.getZoom(); this._render(); }
@@ -357,16 +374,12 @@ export class RoutePlayerCard extends HTMLElement {
       update: (marker, ents) => this._updateGroupLabel(marker, ents),
       together: (a, b) => this._together(a.e, b.e),
       // Spread when clicked or when it holds the selected entity.
-      spread: (key, idxs) => {
-        this._seenGroups.add(key);
-        return this._spread.has(key) || idxs.includes(this._selected);
-      },
+      spread: (key, idxs) => this._spread.has(key) || idxs.includes(this._selected),
     };
     this._spread = new Set();  // keys of groups spread by a click
-    this._seenGroups = new Set();
 
     // Zoom chosen by the user; following keeps it and zooms out only when needed.
-    map.on('zoomend', () => { if (!this._programmaticMove) this._followZoom = map.getZoom(); });
+    map.on('zoomend', () => { if (!this._followMoving) this._followZoom = map.getZoom(); });
     // A click on the empty map (or a zone) clears the selection; markers do not pass clicks on.
     // It also collapses spread groups.
     map.on('click', () => {
@@ -375,7 +388,8 @@ export class RoutePlayerCard extends HTMLElement {
       else this._render();
     });
     // Panning or zooming changes pixel distances → lay the markers out again.
-    map.on('moveend', () => { if (!this._inRender && !this._playing) this._render(); });
+    // A move made by _follow() comes from _render() itself, which lays them out next.
+    map.on('moveend', () => { if (!this._followMoving && !this._playing) this._render(); });
 
     this._ro = new ResizeObserver(() => map.invalidateSize());
     this._ro.observe(this._$('map'));
@@ -399,7 +413,7 @@ export class RoutePlayerCard extends HTMLElement {
       z.circle = circle;
       // Someone visible is in the zone → its name is already in their label, skip the duplicate.
       circle.on('tooltipopen', () => {
-        if ((this._ents || []).some((e) => e.visible && e.marker && e.zone === z.name)) circle.closeTooltip();
+        if (this._ents.some((e) => e.visible && e.marker && e.zone === z.name)) circle.closeTooltip();
       });
     });
     // The passive-zone switch is offered only when there is such a zone.
@@ -410,7 +424,7 @@ export class RoutePlayerCard extends HTMLElement {
   /** Sets the zone switches as the viewer left them in this browser (default: both on). */
   _restoreZoneSwitches() {
     let saved = null;
-    try { saved = JSON.parse(localStorage.getItem(ZONES_STORAGE_KEY)); } catch (err) { /* storage unavailable or invalid */ }
+    try { saved = JSON.parse(localStorage.getItem(ZONES_STORAGE_KEY)); } catch { /* storage unavailable or invalid */ }
     if (!saved || typeof saved !== 'object') return;
     if (typeof saved.zones === 'boolean') this._$('zones').checked = saved.zones;
     if (typeof saved.passive === 'boolean') this._$('passive').checked = saved.passive;
@@ -418,7 +432,7 @@ export class RoutePlayerCard extends HTMLElement {
 
   _saveZoneSwitches() {
     const value = JSON.stringify({ zones: this._$('zones').checked, passive: this._$('passive').checked });
-    try { localStorage.setItem(ZONES_STORAGE_KEY, value); } catch (err) { /* storage unavailable */ }
+    try { localStorage.setItem(ZONES_STORAGE_KEY, value); } catch { /* storage unavailable */ }
   }
 
   /** Shows or hides the zone circles; passive zones have a switch of their own. */
@@ -499,9 +513,11 @@ export class RoutePlayerCard extends HTMLElement {
     const box = this._$('chips');
     box.innerHTML = this._ents.map((e, i) => {
       // Distance and stops describe a chosen range, not the short live window.
-      const stats = this._live || this._liveTracks ? '' : e.pts.length
-        ? t('stats', { distance: this._i18n.distance(e.meters), stops: t('stops', { n: e.stops.length }) })
-        : (this._loaded ? t('no_data') : '');
+      let stats = '';
+      if (!this._live && !this._liveTracks) {
+        if (e.pts.length) stats = t('stats', { distance: this._i18n.distance(e.meters), stops: t('stops', { n: e.stops.length }) });
+        else if (this._loaded) stats = t('no_data');
+      }
       const sel = i === this._selected ? ' sel' : '';
       return `<button class="chip${e.visible ? '' : ' off'}${sel}" data-i="${i}" style="--c:${escapeHtml(e.color)}" title="${t('toggle')}">
         <span class="av" title="${t('select')}">${this._avatar(e)}</span>
@@ -544,6 +560,23 @@ export class RoutePlayerCard extends HTMLElement {
 
   /* ---------- data ---------- */
 
+  /**
+   * Starts a load. A newer one (another range, live mode, or the card rebuilt meanwhile)
+   * wins over a slower older one: the returned stale() turns true and this one gives up.
+   */
+  _beginLoad() {
+    const loadId = this._loadId = (this._loadId || 0) + 1;
+    const map = this._map;
+    return () => loadId !== this._loadId || this._map !== map;
+  }
+
+  /** Tracks of all entities from their history rows in `range`, arrivals at a first stop found. */
+  async _buildTracks(rowsOf, range) {
+    const tracks = this._ents.map((e) => buildTrack(rowsOf(e), range, this._config));
+    await findArrivals(this._hass, this._ents.map((e, i) => ({ id: e.id, track: tracks[i] })), range[0], this._config);
+    return tracks;
+  }
+
   async _load() {
     if (!this._map) return;
     const { t } = this._i18n;
@@ -553,21 +586,17 @@ export class RoutePlayerCard extends HTMLElement {
     if (from >= to) { this._msg(t('msg_bad_range')); return; }
     this._pause();
     this._msg(t('msg_loading'));
-    // A newer load (another range, or the card rebuilt meanwhile) wins over a slower older one.
-    const loadId = this._loadId = (this._loadId || 0) + 1;
-    const map = this._map;
-    const stale = () => loadId !== this._loadId || this._map !== map;
+    const stale = this._beginLoad();
     let res;
     try {
       res = await fetchHistory(this._hass, from, to, this._ents.map((e) => e.id));
     } catch (err) {
-      if (!stale()) this._msg(t('msg_load_error', { error: err.message || err.code || err }));
+      if (!stale()) this._msg(t('msg_load_error', { error: errorText(err) }));
       return;
     }
     if (stale()) return;
     const range = [from, to];
-    const tracks = this._ents.map((e) => buildTrack(historyRows(res, e.id), range, this._config));
-    await findArrivals(this._hass, this._ents.map((e, i) => ({ id: e.id, track: tracks[i] })), from, this._config);
+    const tracks = await this._buildTracks((e) => historyRows(res, e.id), range);
     if (stale()) return;
     this._range = range;
     this._ents.forEach((e, i) => Object.assign(e, tracks[i]));
@@ -630,15 +659,14 @@ export class RoutePlayerCard extends HTMLElement {
     const keepView = quiet && this._liveTracks;
     if (!quiet) this._msg(t('msg_loading'));
     const to = Date.now(), from = to - LIVE.historyH * 3600e3;
-    const loadId = this._loadId = (this._loadId || 0) + 1;
-    const map = this._map;
-    const stale = () => loadId !== this._loadId || this._map !== map || !this._live || !this.isConnected;
+    const replaced = this._beginLoad();
+    const stale = () => replaced() || !this._live || !this.isConnected;
     let res;
     try {
       res = await fetchHistory(this._hass, from, to, this._ents.map((e) => e.id));
     } catch (err) {
       if (stale()) return;
-      this._msg(t('msg_load_error', { error: err.message || err.code || err }));
+      this._msg(t('msg_load_error', { error: errorText(err) }));
       // Without a retry the markers would freeze, e.g. after a dropped connection while
       // renewing the window on an unattended wall tablet.
       this._liveRetry = setTimeout(() => this._startLive(true), LIVE.retryMs);
@@ -651,8 +679,7 @@ export class RoutePlayerCard extends HTMLElement {
       if (e.liveState) this._liveAppend(e, e.liveState); // may have changed while loading
     });
     const range = [from, to];
-    const tracks = this._ents.map((e) => buildTrack(e.rows, range, this._config));
-    await findArrivals(this._hass, this._ents.map((e, i) => ({ id: e.id, track: tracks[i] })), from, this._config);
+    const tracks = await this._buildTracks((e) => e.rows, range);
     if (stale()) return;
     this._ents.forEach((e, i) => {
       // Rebuilding the track loses the arrival found before the window; keep it for _liveRefresh.
@@ -753,14 +780,14 @@ export class RoutePlayerCard extends HTMLElement {
       if (e.layer) e.layer.remove();
       e.layer = L.layerGroup();
       e.marker = null;
-      e.track = null;
+      e.routeLayer = null;
       e.leader = null;
       if (!e.pts.length) return;
       const latLngs = e.path.map((p) => [p.lat, p.lon]);
       // Route lines and stops live in their own group, so the routes switch can hide them.
-      e.track = L.layerGroup();
-      L.polyline(latLngs, { color: e.color, weight: 3, opacity: 0.25 }).addTo(e.track); // whole route
-      e.done = L.polyline([], { color: e.color, weight: 4, opacity: 0.9 }).addTo(e.track); // travelled part
+      e.routeLayer = L.layerGroup();
+      L.polyline(latLngs, { color: e.color, weight: 3, opacity: 0.25 }).addTo(e.routeLayer); // whole route
+      e.done = L.polyline([], { color: e.color, weight: 4, opacity: 0.9 }).addTo(e.routeLayer); // travelled part
       e.doneIdx = -1;
       e.stops.forEach((s) => {
         // bubblingMouseEvents off: a click on a stop must not reach the map and clear the selection.
@@ -769,7 +796,7 @@ export class RoutePlayerCard extends HTMLElement {
         })
           .bindTooltip(this._stopTooltip(e, s))
           .on('click', () => { this._t = s.t0; this._render(); })
-          .addTo(e.track);
+          .addTo(e.routeLayer);
       });
       // Anchored at the centre of the dot, which marks the exact position.
       const icon = L.divIcon({
@@ -906,9 +933,9 @@ export class RoutePlayerCard extends HTMLElement {
     // Live mode shows markers only; its short window is no route (also before _load replaces it).
     const show = this._$('routes').checked && !this._live && !this._liveTracks;
     this._ents.forEach((e) => {
-      if (!e.track) return;
-      if (show) e.layer.addLayer(e.track);
-      else e.layer.removeLayer(e.track);
+      if (!e.routeLayer) return;
+      if (show) e.layer.addLayer(e.routeLayer);
+      else e.layer.removeLayer(e.routeLayer);
     });
   }
 
@@ -1054,13 +1081,15 @@ export class RoutePlayerCard extends HTMLElement {
 
     // Following keeps the selected entity in the middle, otherwise all visible ones.
     const followed = items.filter((it) => this._selected == null || it.idx === this._selected);
+    // _animatingZoom is Leaflet internal (no public API for it): moving the view during the
+    // user's zoom animation would make the map jump. If Leaflet drops it, following just
+    // stops skipping those frames.
     if (this._$('follow').checked && followed.length && !this._map._animatingZoom) {
       this._follow(followed.map((it) => it.ll));
     }
-    this._seenGroups.clear();
-    layoutMarkers(L, this._map, items, this._groups);
+    const groupKeys = layoutMarkers(L, this._map, items, this._groups);
     // A spread group collapses again once its members part or meet someone else.
-    this._spread.forEach((key) => { if (!this._seenGroups.has(key)) this._spread.delete(key); });
+    this._spread.forEach((key) => { if (!groupKeys.has(key)) this._spread.delete(key); });
     this._markSelected();
   }
 
@@ -1084,11 +1113,9 @@ export class RoutePlayerCard extends HTMLElement {
     if (positions.length > 1) zoom = Math.min(zoom, map.getBoundsZoom(bounds, false, L.point(80, 80)));
     const c = bounds.getCenter(), mc = map.getCenter();
     if (zoom !== map.getZoom() || Math.abs(c.lat - mc.lat) > 1e-7 || Math.abs(c.lng - mc.lng) > 1e-7) {
-      this._programmaticMove = true;
-      this._inRender = true;
+      this._followMoving = true; // not the user's zoom, and no extra _render (see _initMap)
       map.setView(c, zoom, { animate: false });
-      this._programmaticMove = false;
-      this._inRender = false;
+      this._followMoving = false;
     }
   }
 }
